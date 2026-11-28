@@ -530,10 +530,15 @@ docker network inspect "$network_name" >/dev/null 2>&1 ||
 note "Using shared ingress network '$network_name'"
 
 profile_args=()
+project_name_args=()
 ((!SHARED_TRAEFIK)) && profile_args+=(--profile standalone)
+if ((SHARED_TRAEFIK)); then
+  project_name_args+=(--project-name "$INSTANCE_NAME")
+fi
 
 compose=(
   docker compose
+  "${project_name_args[@]}"
   --project-directory "$TARGET_DIR"
   --env-file "$ENV_FILE"
   "${profile_args[@]}"

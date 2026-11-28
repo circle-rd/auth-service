@@ -494,12 +494,6 @@ RELAY_API_KEY=$relay_api_key
 # WALLET_TOPUP_MIN_EUR=
 # WALLET_TOPUP_MAX_EUR=
 
-# ── SaaS provisioning (platform host only) ───────────────────────────────────
-# Run deploy/provisioner/compose.yml on the platform host. Tenants leave these
-# unset; the SaaS endpoint then answers 503.
-# SAAS_BASE_DOMAIN=circle-cyber.com
-# SAAS_PROVISIONER_URL=http://provisioner:8099
-# SAAS_PROVISIONER_SECRET=
 # APP_LOGO_URL=
 # APP_LOGO_DARK_URL=
 EOF

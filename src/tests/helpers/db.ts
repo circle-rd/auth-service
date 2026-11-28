@@ -18,8 +18,6 @@ import { user as userTable } from "../../db/auth-schema.js";
 export async function cleanDb(): Promise<void> {
   await db.execute(
     sql`TRUNCATE TABLE
-      saas_instances,
-      saas_provisioning_requests,
       app_role_permissions,
       user_app_roles,
       app_permissions,

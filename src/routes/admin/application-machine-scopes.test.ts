@@ -130,15 +130,23 @@ describe("PUT /:id/machine-scopes", () => {
     const res = await put([
       "wallet:read",
       "wallet:debit",
+      "tenants:provision",
       "wallet:read",
       "m2m",
     ]);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
-      scopes: ["wallet:read", "wallet:debit", "m2m"],
+      scopes: ["wallet:read", "wallet:debit", "tenants:provision", "m2m"],
     });
     expect(state.updates).toEqual([
-      { clientCredentialsScopes: ["wallet:read", "wallet:debit", "m2m"] },
+      {
+        clientCredentialsScopes: [
+          "wallet:read",
+          "wallet:debit",
+          "tenants:provision",
+          "m2m",
+        ],
+      },
     ]);
     expect(mockPublish).toHaveBeenCalledWith("application.changed", ["admin"]);
   });

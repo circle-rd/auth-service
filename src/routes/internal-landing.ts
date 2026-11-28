@@ -9,7 +9,6 @@ import { rolesOf } from "../services/roles.js";
 import { verifyLandingSignature } from "../services/landing-signature.js";
 import { mutateUserAndRefreshSnapshots } from "../services/session-snapshot.js";
 import { ADMIN_ROOM, userRoom, publishEvent } from "../services/event-bus.js";
-import { provisionSaasRequest } from "../services/saas/provisioning.js";
 
 const MAX_PROMOTED_ROLES = new Set(["developer", "admin", "superadmin"]);
 
@@ -55,7 +54,7 @@ function readSignedBody(req: FastifyRequest): unknown {
   try {
     return JSON.parse(rawBody.toString("utf8") || "{}");
   } catch {
-    throw ERR.PROV_001("Invalid webhook payload");
+    throw ERR.USR_003("Invalid webhook payload");
   }
 }
 
@@ -129,10 +128,4 @@ export async function landingInternalRoutes(
       });
     },
   );
-
-  fastify.post("/saas", async (req, reply) => {
-    const payload = readSignedBody(req);
-    const result = await provisionSaasRequest(payload);
-    await reply.status(result.statusCode).send(result.body);
-  });
 }

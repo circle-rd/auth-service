@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { config } from "../config.js";
@@ -9,6 +9,7 @@ import { rolesOf } from "../services/roles.js";
 import { verifyLandingSignature } from "../services/landing-signature.js";
 import { mutateUserAndRefreshSnapshots } from "../services/session-snapshot.js";
 import { ADMIN_ROOM, userRoom, publishEvent } from "../services/event-bus.js";
+import { provisionSaasRequest } from "../services/saas/provisioning.js";
 
 const MAX_PROMOTED_ROLES = new Set(["developer", "admin", "superadmin"]);
 
@@ -35,6 +36,29 @@ const verificationBodySchema = z.object({
     .optional(),
 });
 
+function readSignedBody(req: FastifyRequest): unknown {
+  const secret = config.landing.internalSecret;
+  if (!secret) {
+    throw ERR.SRV_002("Landing integration is not configured");
+  }
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+  const signatureOk = verifyLandingSignature({
+    secret,
+    timestamp: req.headers["x-circle-timestamp"] as string | undefined,
+    signature: req.headers["x-circle-signature"] as string | undefined,
+    rawBody: rawBody.toString("utf8"),
+    maxSkewSeconds: config.landing.maxSkewSeconds,
+  });
+  if (!signatureOk) {
+    throw ERR.AUTH_011("Invalid webhook signature");
+  }
+  try {
+    return JSON.parse(rawBody.toString("utf8") || "{}");
+  } catch {
+    throw ERR.PROV_001("Invalid webhook payload");
+  }
+}
+
 /**
  * Signed callbacks from the onboarding backend. Authentication is a shared
  * secret, not a user session: these routes are never reachable from the SPA.
@@ -51,29 +75,7 @@ export async function landingInternalRoutes(
   fastify.post<{ Params: { id: string } }>(
     "/users/:id/verifications",
     async (req, reply) => {
-      const secret = config.landing.internalSecret;
-      if (!secret) {
-        throw ERR.SRV_002("Landing integration is not configured");
-      }
-
-      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
-      const signatureOk = verifyLandingSignature({
-        secret,
-        timestamp: req.headers["x-circle-timestamp"] as string | undefined,
-        signature: req.headers["x-circle-signature"] as string | undefined,
-        rawBody: rawBody.toString("utf8"),
-        maxSkewSeconds: config.landing.maxSkewSeconds,
-      });
-      if (!signatureOk) {
-        throw ERR.AUTH_011("Invalid webhook signature");
-      }
-
-      let payload: unknown;
-      try {
-        payload = JSON.parse(rawBody.toString("utf8") || "{}");
-      } catch {
-        throw ERR.USR_003("Invalid verification payload");
-      }
+      const payload = readSignedBody(req);
       const parsed = verificationBodySchema.safeParse(payload);
       if (!parsed.success) {
         throw ERR.USR_003(
@@ -127,4 +129,10 @@ export async function landingInternalRoutes(
       });
     },
   );
+
+  fastify.post("/saas", async (req, reply) => {
+    const payload = readSignedBody(req);
+    const result = await provisionSaasRequest(payload);
+    await reply.status(result.statusCode).send(result.body);
+  });
 }

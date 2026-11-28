@@ -138,6 +138,10 @@ services:
       # MCP server (disabled by default).
       MCP_ENABLED: ${MCP_ENABLED:-false}
       MCP_ALLOWED_CLIENT_IDS: ${MCP_ALLOWED_CLIENT_IDS:-}
+      SAAS_BASE_DOMAIN: ${SAAS_BASE_DOMAIN:-circle-cyber.com}
+      SAAS_PROVISIONER_URL: ${SAAS_PROVISIONER_URL:-}
+      SAAS_PROVISIONER_SECRET: ${SAAS_PROVISIONER_SECRET:-}
+      SAAS_PROVISION_REQUEST_TIMEOUT_S: ${SAAS_PROVISION_REQUEST_TIMEOUT_S:-900}
 
       # Wallet: starting rate and margin for the price of LLM usage (a superadmin
       # edits them in the admin interface afterwards) and bounds of an online

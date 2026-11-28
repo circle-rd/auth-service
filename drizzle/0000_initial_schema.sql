@@ -137,6 +137,46 @@ CREATE TABLE "registration_invitations" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "saas_instances" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"request_id" uuid NOT NULL,
+	"landing_user_id" uuid NOT NULL,
+	"email" text NOT NULL,
+	"client_name" text NOT NULL,
+	"auth_host" text NOT NULL,
+	"llm_host" text,
+	"litellm_enabled" boolean DEFAULT false NOT NULL,
+	"resource_sharing_enabled" boolean DEFAULT false NOT NULL,
+	"team_enabled" boolean DEFAULT false NOT NULL,
+	"reverse_relay" boolean DEFAULT false NOT NULL,
+	"status" text DEFAULT 'active' NOT NULL,
+	"url" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "saas_provisioning_requests" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"landing_user_id" uuid NOT NULL,
+	"email" text NOT NULL,
+	"plan" text NOT NULL,
+	"billing_cycle" text NOT NULL,
+	"client_name" text NOT NULL,
+	"auth_host" text NOT NULL,
+	"llm_host" text,
+	"litellm_enabled" boolean DEFAULT false NOT NULL,
+	"resource_sharing_enabled" boolean DEFAULT false NOT NULL,
+	"team_enabled" boolean DEFAULT false NOT NULL,
+	"reverse_relay" boolean DEFAULT false NOT NULL,
+	"stripe_key_present" boolean DEFAULT false NOT NULL,
+	"checkout_session_id" text NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "saas_requests_status_check" CHECK ("saas_provisioning_requests"."status" IN ('pending', 'provisioning', 'provisioned', 'failed')),
+	CONSTRAINT "saas_requests_cycle_check" CHECK ("saas_provisioning_requests"."billing_cycle" IN ('monthly', 'yearly'))
+);
+--> statement-breakpoint
 CREATE TABLE "stripe_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"type" text NOT NULL,
@@ -892,6 +932,7 @@ ALTER TABLE "consumption_aggregates" ADD CONSTRAINT "consumption_aggregates_appl
 ALTER TABLE "consumption_entries" ADD CONSTRAINT "consumption_entries_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "login_history" ADD CONSTRAINT "login_history_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "registration_invitations" ADD CONSTRAINT "registration_invitations_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "saas_instances" ADD CONSTRAINT "saas_instances_request_id_saas_provisioning_requests_id_fk" FOREIGN KEY ("request_id") REFERENCES "public"."saas_provisioning_requests"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "stripe_invoices" ADD CONSTRAINT "stripe_invoices_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "subscription_plan_prices" ADD CONSTRAINT "subscription_plan_prices_plan_id_subscription_plans_id_fk" FOREIGN KEY ("plan_id") REFERENCES "public"."subscription_plans"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "subscription_plans" ADD CONSTRAINT "subscription_plans_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -970,6 +1011,12 @@ CREATE INDEX "login_history_app_logged_idx" ON "login_history" USING btree ("app
 CREATE UNIQUE INDEX "registration_invitations_token_hash_idx" ON "registration_invitations" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "registration_invitations_email_idx" ON "registration_invitations" USING btree ("email");--> statement-breakpoint
 CREATE INDEX "registration_invitations_app_idx" ON "registration_invitations" USING btree ("application_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "saas_instances_request_idx" ON "saas_instances" USING btree ("request_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "saas_instances_auth_host_idx" ON "saas_instances" USING btree ("auth_host");--> statement-breakpoint
+CREATE INDEX "saas_instances_owner_idx" ON "saas_instances" USING btree ("landing_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "saas_requests_checkout_idx" ON "saas_provisioning_requests" USING btree ("checkout_session_id");--> statement-breakpoint
+CREATE INDEX "saas_requests_status_idx" ON "saas_provisioning_requests" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "saas_requests_auth_host_idx" ON "saas_provisioning_requests" USING btree ("auth_host");--> statement-breakpoint
 CREATE UNIQUE INDEX "stripe_invoices_stripe_idx" ON "stripe_invoices" USING btree ("stripe_invoice_id");--> statement-breakpoint
 CREATE INDEX "stripe_invoices_owner_idx" ON "stripe_invoices" USING btree ("user_id","application_id","stripe_created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "subscription_plan_prices_plan_feature_idx" ON "subscription_plan_prices" USING btree ("plan_id","feature_key");--> statement-breakpoint

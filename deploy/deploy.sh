@@ -34,6 +34,8 @@ ENABLE_LITELLM=0
 ENABLE_RESOURCE_SHARING=0
 ENABLE_RELAY=0
 RESOURCE_SHARING_REQUESTED=0
+SHARED_TRAEFIK=0
+SHARED_NETWORK=""
 
 START=1
 PULL=1
@@ -72,6 +74,10 @@ Creation options (used only when .env does not exist yet):
                            enabled.
   --relay                  Enable reverse-relay (implies --litellm and
                            --resource-sharing; profiles: llm,relay).
+  --shared-traefik         Do not start this stack's Traefik; route it through
+                           the platform ingress on the shared network. Used for
+                           SaaS tenants.
+  --shared-network NAME    External ingress network (default circle-saas).
 
 Execution options:
   --dir PATH               Deployment directory (default: this script's dir).
@@ -198,6 +204,22 @@ while (($# > 0)); do
       ;;
     --relay)
       ENABLE_RELAY=1
+      OPTIONS_PROVIDED=1
+      shift
+      ;;
+    --shared-traefik)
+      SHARED_TRAEFIK=1
+      OPTIONS_PROVIDED=1
+      shift
+      ;;
+    --shared-network)
+      require_value "$1" "${2-}"
+      SHARED_NETWORK=$2
+      OPTIONS_PROVIDED=1
+      shift 2
+      ;;
+    --shared-network=*)
+      SHARED_NETWORK=${1#*=}
       OPTIONS_PROVIDED=1
       shift
       ;;
@@ -328,6 +350,8 @@ else
   [[ -n $DOMAIN ]] || die "--domain is required to create .env (try --help)"
   validate_host "$DOMAIN" "--domain"
   AUTH_HOST=${AUTH_HOST:-auth.$DOMAIN}
+  INSTANCE_NAME=${INSTANCE_NAME:-${AUTH_HOST//./-}}
+  INSTANCE_NAME=${INSTANCE_NAME,,}
   LLM_HOST=${LLM_HOST:-llm.$DOMAIN}
   RELAY_HOST=${RELAY_HOST:-relay.$DOMAIN}
   ADMIN_EMAIL=${ADMIN_EMAIL:-admin@$DOMAIN}
@@ -349,6 +373,8 @@ else
   profiles=()
   ((ENABLE_LITELLM)) && profiles+=(llm)
   ((ENABLE_RELAY)) && profiles+=(relay)
+  ((!SHARED_TRAEFIK)) && profiles+=(standalone)
+  SHARED_NETWORK=${SHARED_NETWORK:-circle-saas}
   old_ifs=$IFS
   IFS=,
   profiles_csv="${profiles[*]}"
@@ -388,6 +414,9 @@ else
 
 # ── Deployment ───────────────────────────────────────────────────────────────
 AUTH_IMAGE=ghcr.io/circle-rd/auth-service:$AUTH_TAG
+SHARED_NETWORK=$SHARED_NETWORK
+SHARED_TRAEFIK=$([[ $SHARED_TRAEFIK -eq 1 ]] && echo true || echo false)
+INSTANCE_NAME=$INSTANCE_NAME
 AUTH_HOST=$AUTH_HOST
 LLM_HOST=$LLM_HOST
 RELAY_HOST=$RELAY_HOST
@@ -464,6 +493,13 @@ RELAY_API_KEY=$relay_api_key
 # WALLET_MARGIN_PERCENT=
 # WALLET_TOPUP_MIN_EUR=
 # WALLET_TOPUP_MAX_EUR=
+
+# ── SaaS provisioning (platform host only) ───────────────────────────────────
+# Run deploy/provisioner/compose.yml on the platform host. Tenants leave these
+# unset; the SaaS endpoint then answers 503.
+# SAAS_BASE_DOMAIN=circle-cyber.com
+# SAAS_PROVISIONER_URL=http://provisioner:8099
+# SAAS_PROVISIONER_SECRET=
 # APP_LOGO_URL=
 # APP_LOGO_DARK_URL=
 EOF
@@ -477,10 +513,36 @@ fi
 
 mkdir -p -- "$TARGET_DIR/data/postgres" "$TARGET_DIR/templates"
 
+INSTANCE_NAME=$(env_get INSTANCE_NAME)
+if [[ -z $INSTANCE_NAME ]]; then
+  INSTANCE_NAME=$auth_host
+  INSTANCE_NAME=${INSTANCE_NAME//./-}
+  INSTANCE_NAME=${INSTANCE_NAME:-circle}
+  INSTANCE_NAME=${INSTANCE_NAME,,}
+  ensure_env_line INSTANCE_NAME "$INSTANCE_NAME"
+fi
+
+shared_traefik_env=$(env_get SHARED_TRAEFIK 2>/dev/null || true)
+if [[ $shared_traefik_env == "true" || $shared_traefik_env == "1" ]]; then
+  SHARED_TRAEFIK=1
+elif [[ $shared_traefik_env == "false" || $shared_traefik_env == "0" ]]; then
+  SHARED_TRAEFIK=0
+fi
+
+network_name=${SHARED_NETWORK:-$(env_get SHARED_NETWORK)}
+network_name=${network_name:-circle-saas}
+docker network inspect "$network_name" >/dev/null 2>&1 ||
+  docker network create "$network_name" >/dev/null
+note "Using shared ingress network '$network_name'"
+
+profile_args=()
+((!SHARED_TRAEFIK)) && profile_args+=(--profile standalone)
+
 compose=(
   docker compose
   --project-directory "$TARGET_DIR"
   --env-file "$ENV_FILE"
+  "${profile_args[@]}"
   -f "$TARGET_COMPOSE"
 )
 

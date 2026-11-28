@@ -219,6 +219,16 @@ export const ERR = {
   KEY_005: (msg = "Active gateway key limit reached") =>
     new ApiError(409, "KEY_005", msg),
 
+  // ── PROV ──────────────────────────────────────────────────────────────────
+  PROV_001: (msg = "Invalid provisioning request", details?: unknown) =>
+    new ApiError(400, "PROV_001", msg, details),
+  PROV_002: (msg = "Provisioner is not configured or unavailable") =>
+    new ApiError(503, "PROV_002", msg),
+  PROV_003: (msg = "Instance deployment failed") =>
+    new ApiError(502, "PROV_003", msg),
+  PROV_004: (msg = "Provisioning request was already processed") =>
+    new ApiError(409, "PROV_004", msg),
+
   // ── SRV ───────────────────────────────────────────────────────────────────
   SRV_001: (msg = "Internal server error") => new ApiError(500, "SRV_001", msg),
   SRV_002: (msg = "Service temporarily unavailable") =>

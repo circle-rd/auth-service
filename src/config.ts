@@ -356,6 +356,18 @@ const envSchema = z
     // means any client whose token carries the MCP scopes.
     MCP_ALLOWED_CLIENT_IDS: z.string().optional(),
 
+    // SaaS instance provisioning: auth-service validates the signed request and
+    // delegates the deployment to an isolated provisioner.
+    SAAS_BASE_DOMAIN: z.string().min(1).default("circle-cyber.com"),
+    SAAS_PROVISIONER_URL: z.string().url().optional(),
+    SAAS_PROVISIONER_SECRET: z.string().min(32).optional(),
+    SAAS_PROVISION_REQUEST_TIMEOUT_S: z.coerce
+      .number()
+      .int()
+      .min(30)
+      .max(3600)
+      .default(900),
+
     // Bounds of an online wallet top-up, in whole euros. Currency conversion for
     // the customer is delegated to Stripe (Adaptive Pricing).
     WALLET_TOPUP_MIN_EUR: z.coerce.number().int().positive().default(5),
@@ -639,6 +651,13 @@ export const config = {
       .map((entry) => entry.trim())
       .filter(Boolean),
     resourceUrl: `${parsed.data.BETTER_AUTH_URL.replace(/\/+$/, "")}/mcp`,
+  },
+  saas: {
+    baseDomain: parsed.data.SAAS_BASE_DOMAIN.toLowerCase(),
+    provisionerUrl:
+      parsed.data.SAAS_PROVISIONER_URL?.replace(/\/+$/, "") ?? null,
+    provisionerSecret: parsed.data.SAAS_PROVISIONER_SECRET ?? null,
+    requestTimeoutMs: parsed.data.SAAS_PROVISION_REQUEST_TIMEOUT_S * 1000,
   },
   wallet: {
     minTopupCents: parsed.data.WALLET_TOPUP_MIN_EUR * 100,

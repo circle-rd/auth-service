@@ -60,6 +60,14 @@ All notable changes to auth-service are documented in this file. The format foll
   (TypeScript), `auth-ai` (Python) and `auth-ai` (Rust), and never persist or re-expose
   a client secret. Application creation was extracted into
   `services/applications/create.ts`, shared with the admin and developer routes.
+- SaaS instance provisioning: signed `POST /api/internal/landing/saas` validates the
+  tenant host scheme, records `saas_provisioning_requests`, delegates to an isolated
+  provisioner and returns the instance URL plus its generated admin password once. The
+  password is never stored by auth-service; replays return `alreadyProvisioned` without
+  it, failures stay recorded for manual review (`PROV_001`–`PROV_004`). New isolated
+  provisioner bundle in `deploy/provisioner` and a `--shared-traefik` mode in
+  `deploy/deploy.sh` so tenant stacks share the platform ingress instead of binding
+  ports 80/443.
 - Personal gateway keys: opaque `cgk_` consumer credentials issued by
   auth-service (`GET`/`POST`/`DELETE /api/user/gateway-keys`), resolved by the
   LiteLLM hook on every request through

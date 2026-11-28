@@ -102,6 +102,7 @@ async function acceptedAudiences(): Promise<string[]> {
     .where(eq(oauthResource.disabled, false));
   const all = new Set<string>(rows.map((r) => r.identifier));
   all.add(config.betterAuth.url);
+  if (config.mcp.enabled) all.add(config.mcp.resourceUrl);
   return [...all];
 }
 

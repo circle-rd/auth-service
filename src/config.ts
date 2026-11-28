@@ -349,6 +349,13 @@ const envSchema = z
       .max(3600)
       .default(300),
 
+    // Model Context Protocol server. Disabled by default: enabling it exposes
+    // `/mcp` to OAuth bearer tokens carrying the MCP scopes.
+    MCP_ENABLED: envBoolean(false),
+    // Optional comma-separated OAuth client ids allowed to call `/mcp`. Empty
+    // means any client whose token carries the MCP scopes.
+    MCP_ALLOWED_CLIENT_IDS: z.string().optional(),
+
     // Bounds of an online wallet top-up, in whole euros. Currency conversion for
     // the customer is delegated to Stripe (Adaptive Pricing).
     WALLET_TOPUP_MIN_EUR: z.coerce.number().int().positive().default(5),
@@ -624,6 +631,14 @@ export const config = {
   landing: {
     internalSecret: parsed.data.LANDING_INTERNAL_SECRET,
     maxSkewSeconds: parsed.data.LANDING_INTERNAL_MAX_SKEW_S,
+  },
+  mcp: {
+    enabled: parsed.data.MCP_ENABLED,
+    allowedClientIds: (parsed.data.MCP_ALLOWED_CLIENT_IDS ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+    resourceUrl: `${parsed.data.BETTER_AUTH_URL.replace(/\/+$/, "")}/mcp`,
   },
   wallet: {
     minTopupCents: parsed.data.WALLET_TOPUP_MIN_EUR * 100,

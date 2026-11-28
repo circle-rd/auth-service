@@ -29,6 +29,7 @@ import { walletInternalRoutes } from "./routes/wallet-internal.js";
 import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
 import { landingInternalRoutes } from "./routes/internal-landing.js";
 import { developerApplicationRoutes } from "./routes/developer/applications.js";
+import { mcpRoutes } from "./mcp/routes.js";
 import { gatewayResourceRoutes } from "./routes/gateway-resources.js";
 import { appBillingRoutes } from "./routes/app-billing.js";
 import { appConsumptionRoutes } from "./routes/app-consumption.js";
@@ -154,6 +155,7 @@ export async function buildServer(
   await fastify.register(developerApplicationRoutes, {
     prefix: "/api/developer/applications",
   });
+  if (config.mcp.enabled) await fastify.register(mcpRoutes);
   await fastify.register(subscriptionBillingRoutes, {
     prefix: "/api/admin/applications",
   });

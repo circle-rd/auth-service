@@ -1,16 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import {
-  applications,
-  appRoles,
-  userApplications,
-  userAppRoles,
-} from "../../db/schema.js";
+import { applications } from "../../db/schema.js";
 import { ERR } from "../../errors.js";
 import { getRequestSession, requireAnyRole } from "../../middleware.js";
-import { isApplicationAdmin } from "../../services/resources/authority.js";
 import { deleteApplication } from "../../services/applications/delete.js";
+import {
+  assertCanManageApplication,
+  ownedApplicationIds,
+} from "../../services/applications/ownership.js";
 import {
   fetchOauthClientView,
   fetchOauthClientViews,
@@ -29,37 +27,13 @@ async function requireAppOwner(
 ): Promise<void> {
   const session = await getRequestSession(req);
   if (!session) throw ERR.AUTH_001();
-  if (!(await isApplicationAdmin(session.user.id, applicationId))) {
-    throw ERR.APP_002();
-  }
-}
-
-/**
- * Applications a developer owns: an active membership carrying the built-in
- * `admin` application role, the same ownership model as organizations.
- */
-async function ownedApplicationIds(userId: string): Promise<string[]> {
-  const rows = await db
-    .select({ applicationId: userApplications.applicationId })
-    .from(userApplications)
-    .innerJoin(
-      userAppRoles,
-      and(
-        eq(userAppRoles.applicationId, userApplications.applicationId),
-        eq(userAppRoles.userId, userApplications.userId),
-      ),
-    )
-    .innerJoin(
-      appRoles,
-      and(eq(appRoles.id, userAppRoles.roleId), eq(appRoles.name, "admin")),
-    )
-    .where(
-      and(
-        eq(userApplications.userId, userId),
-        eq(userApplications.isActive, true),
-      ),
-    );
-  return [...new Set(rows.map((row) => row.applicationId))];
+  await assertCanManageApplication(
+    {
+      userId: session.user.id,
+      role: (session.user as { role?: string | null }).role ?? null,
+    },
+    { id: applicationId },
+  );
 }
 
 export async function developerApplicationRoutes(

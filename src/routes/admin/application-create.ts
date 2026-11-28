@@ -1,43 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { generateId } from "better-auth";
 import { z } from "zod";
-import { db } from "../../db/index.js";
-import {
-  applications,
-  appRoles,
-  userApplications,
-  userAppRoles,
-  subscriptionPlans,
-  userSubscriptions,
-} from "../../db/schema.js";
-import { GUEST_ROLE } from "../../services/resources/authority.js";
-import { provisionPlanProductBestEffort } from "../../services/billing/catalog.js";
-import { oauthClient, user as userTable } from "../../db/auth-schema.js";
-import { eq } from "drizzle-orm";
-import {
-  withResourceSharingScope,
-  withTeamsScope,
-} from "../../compat/scopes.js";
 import { ERR } from "../../errors.js";
-import { randomBytes } from "node:crypto";
-import { addCorsOrigin } from "../../runtime-config.js";
-import {
-  assertAllowedResources,
-  replaceClientResource,
-} from "../../services/oauth-resources.js";
 import { getRequestSession } from "../../middleware.js";
 import { USER_NAMESPACE_PREFIX } from "../../services/resources/uri.js";
-import {
-  assertReachableBackchannelLogoutUri,
-  backchannelLogoutUriSchema,
-} from "../../services/backchannel-logout-uri.js";
-import {
-  assertReachableResourceWebhookUrl,
-  encryptResourceWebhookSecret,
-  generateResourceWebhookSecret,
-  resourceWebhookUrlSchema,
-} from "../../services/resources/webhooks.js";
-import { ADMIN_ROOM, publishEvent } from "../../services/event-bus.js";
+import { backchannelLogoutUriSchema } from "../../services/backchannel-logout-uri.js";
+import { resourceWebhookUrlSchema } from "../../services/resources/webhooks.js";
 import { socialProviderSchema } from "./application-credentials.js";
 import {
   allowedResourcesSchema,
@@ -46,17 +13,13 @@ import {
   withResourceWebhookSecret,
 } from "./application-fields.js";
 import {
-  assertOauthClientSettings,
-  backchannelLogoutValues,
-  effectivePostLogoutRedirectUris,
-  effectiveRequirePKCE,
-  effectiveTokenEndpointAuthMethod,
-  hashClientSecret,
+  fetchOauthClientView,
   mergeOauthView,
 } from "./application-oauth-client.js";
-
-const DEFAULT_PLAN_NAME = "free";
-import { DEFAULT_MACHINE_SCOPES } from "../../services/machine-scopes.js";
+import {
+  createApplication,
+  type CreateApplicationData,
+} from "../../services/applications/create.js";
 
 export interface ApplicationCreateOptions {
   /** Developer surface: only the creator is attached, and privileged fields are refused. */
@@ -137,7 +100,7 @@ export async function applicationCreateRoutes(
     if (!parsed.success) {
       throw ERR.APP_001("Invalid application data", parsed.error.flatten());
     }
-    const data = parsed.data;
+    const data: CreateApplicationData = parsed.data;
     if (opts.ownerScoped) {
       if (data.isSystem) {
         throw ERR.AUTH_011("Only superadmins can create system applications");
@@ -152,267 +115,24 @@ export async function applicationCreateRoutes(
         throw ERR.AUTH_011("Resource webhooks are an administrator setting");
       }
     }
-    if (data.autoShareRelayModels && !data.resourceSharingEnabled) {
-      throw ERR.APP_001("Sharing relay models requires resource sharing");
-    }
-    if (data.isSystem) await assertMaySetSystemFlag(req);
-    assertOauthClientSettings(data);
-
     // The creator is resolved from its session, never from the request body.
-    // `requireAdmin` runs as a preHandler and proves the session exists, so the
-    // creator is known before the application is written. Resolving it here
-    // keeps the bootstrap below outside the creation transaction.
     const creatorSession = await getRequestSession(req);
     if (!creatorSession) throw ERR.AUTH_001();
-    const creatorId = creatorSession.user.id;
+    if (data.isSystem) await assertMaySetSystemFlag(req);
 
-    // Check slug uniqueness (slug is used as the OAuth clientId)
-    const [existing] = await db
-      .select({ id: applications.id })
-      .from(applications)
-      .where(eq(applications.slug, data.slug))
-      .limit(1);
-    if (existing) throw ERR.APP_003();
-
-    await assertAllowedResources(data.allowedResources, data.url ?? null);
-    if (data.backchannelLogoutUri) {
-      await assertReachableBackchannelLogoutUri(data.backchannelLogoutUri);
-    }
-    if (data.resourceWebhookUrl) {
-      await assertReachableResourceWebhookUrl(data.resourceWebhookUrl);
-    }
-    const resourceWebhookSecret = data.resourceWebhookUrl
-      ? generateResourceWebhookSecret()
-      : null;
-    // Generate and hash the client secret (only for confidential clients)
-    const rawSecret = data.isPublic ? null : randomBytes(32).toString("hex");
-    const hashedSecret = rawSecret ? hashClientSecret(rawSecret) : null;
-    const grantedScopes = withTeamsScope(
-      withResourceSharingScope(data.allowedScopes, data.resourceSharingEnabled),
-      data.teamsEnabled,
-    );
-
-    // Transactionally create the application row and the corresponding oauthClient row
-    const [app] = await db.transaction(async (tx) => {
-      const rows = await tx
-        .insert(applications)
-        .values({
-          name: data.name,
-          slug: data.slug,
-          description: data.description,
-          isActive: data.isActive,
-          isPublic: data.isPublic,
-          isSystem: data.isSystem,
-          // Every new application starts in demo: switching to production is an
-          // administrator action on an existing application, never a creation option.
-          demoMode: true,
-          createdBy: creatorId,
-          skipConsent: data.skipConsent,
-          isMfaRequired: data.isMfaRequired,
-          allowRegister: data.allowRegister,
-          billingMode: data.billingMode,
-          resourceSharingEnabled: data.resourceSharingEnabled,
-          teamsEnabled: data.teamsEnabled,
-          autoShareRelayModels: data.autoShareRelayModels,
-          resourceWebhookUrl: data.resourceWebhookUrl ?? null,
-          resourceWebhookSecret: resourceWebhookSecret
-            ? encryptResourceWebhookSecret(resourceWebhookSecret)
-            : null,
-          allowedScopes: grantedScopes,
-          redirectUris: data.redirectUris,
-          url: data.url,
-          allowedResources: data.allowedResources,
-          icon: data.icon,
-          enabledSocialProviders: data.enabledSocialProviders ?? null,
-          metadata: data.metadata ?? {},
-        })
-        .returning();
-
-      const app = rows[0]!;
-
-      // Insert into BetterAuth's oauthClient table.
-      // slug is used as clientId so external apps can reference it by name.
-      // metadata.clientId is read by customIdTokenClaims to resolve claims.
-      await tx.insert(oauthClient).values({
-        id: generateId(),
-        clientId: data.slug,
-        clientSecret: hashedSecret,
-        name: data.name,
-        skipConsent: data.skipConsent,
-        scopes: grantedScopes,
-        redirectUris: data.redirectUris,
-        enableEndSession: data.enableEndSession,
-        // Keep the OAuth client's enabled state in sync with the application
-        // so a disabled app cannot obtain tokens.
-        disabled: !data.isActive,
-        postLogoutRedirectUris: effectivePostLogoutRedirectUris(
-          data.postLogoutRedirectUris,
-          data.url,
-        ),
-        ...backchannelLogoutValues(data),
-        // OAuth 2.1 client metadata. Web clients that hold a secret use
-        // client_secret_basic and may use the client_credentials grant; public
-        // clients (SPAs) use `none` and are limited to the authorization code
-        // flow. PKCE is required for every client.
-        applicationType: "web",
-        tokenEndpointAuthMethod: effectiveTokenEndpointAuthMethod(data),
-        grantTypes: data.isPublic
-          ? ["authorization_code", "refresh_token"]
-          : ["authorization_code", "refresh_token", "client_credentials"],
-        responseTypes: ["code"],
-        requirePKCE: effectiveRequirePKCE(data),
-        // Machine-to-machine scopes. Deliberately separate from the app's OIDC
-        // `allowedScopes` (openid/profile/email are user-delegated and rejected
-        // by the client_credentials grant). Public clients cannot use M2M. The
-        // wallet scopes stay superadmin-only (see application-machine-scopes).
-        clientCredentialsScopes: data.isPublic
-          ? []
-          : [...DEFAULT_MACHINE_SCOPES],
-        metadata: {
-          clientId: data.slug,
-          applicationId: app.id,
-          ...(data.tokenEndpointAuthMethod
-            ? { tokenEndpointAuthMethodExplicit: "true" }
-            : {}),
-        },
-      });
-
-      return rows;
+    const created = await createApplication(data, {
+      creatorId: creatorSession.user.id,
+      ownerScoped: opts.ownerScoped === true,
     });
-
-    // ── Bootstrap macros ────────────────────────────────────────────────────
-    // Run outside the main transaction so that failures here don't roll back
-    // the application/oauthClient creation.
-
-    // a) Create predefined roles: "user" (default), "admin" and "guest"
-    // (signs in and accepts shares, creates no resource)
-    const [userRole, adminRole] = await db.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(appRoles)
-        .values([
-          { applicationId: app!.id, name: "user", isDefault: true },
-          { applicationId: app!.id, name: "admin", isDefault: false },
-          { applicationId: app!.id, name: GUEST_ROLE, isDefault: false },
-        ])
-        .returning();
-      return inserted;
-    });
-
-    // b) Create default "free" subscription plan
-    const [freePlan] = await db
-      .insert(subscriptionPlans)
-      .values({
-        applicationId: app!.id,
-        name: DEFAULT_PLAN_NAME,
-        isDefault: true,
-        features: {},
-      })
-      .returning();
-
-    // b2) Give the default plan its Stripe Product too. Best-effort: a Stripe
-    // incident must not fail the application creation (reconciliation fills it).
-    if (freePlan) {
-      await provisionPlanProductBestEffort({
-        planId: freePlan.id,
-        applicationId: app!.id,
-        appName: app!.name,
-        planName: freePlan.name,
-        description: freePlan.description,
-        appIcon: app!.icon,
-        appUrl: app!.url,
-      });
-    }
-
-    // c) Assign every existing superadmin — and the caller who just created the
-    // application — to the app with the "admin" role and the "free" plan.
-    if (adminRole && freePlan) {
-      const recipients = new Set<string>([creatorId]);
-      // Platform-created applications stay manageable by every superadmin.
-      // A developer-created application belongs to its creator alone.
-      if (!opts.ownerScoped) {
-        const superadmins = await db
-          .select({ id: userTable.id })
-          .from(userTable)
-          .where(eq(userTable.role, "superadmin"));
-        for (const superadmin of superadmins) recipients.add(superadmin.id);
-      }
-
-      for (const userId of recipients) {
-        // Grant access (upsert in case of edge-case duplicate)
-        await db
-          .insert(userApplications)
-          .values({
-            userId,
-            applicationId: app!.id,
-            isActive: true,
-            subscriptionPlanId: freePlan.id,
-          })
-          .onConflictDoUpdate({
-            target: [userApplications.userId, userApplications.applicationId],
-            set: { isActive: true, subscriptionPlanId: freePlan.id },
-          });
-
-        // Assign the "admin" role (not the default "user" role)
-        await db
-          .insert(userAppRoles)
-          .values({
-            userId,
-            applicationId: app!.id,
-            roleId: adminRole.id,
-          })
-          .onConflictDoNothing();
-
-        // Assign the "free" subscription
-        await db
-          .insert(userSubscriptions)
-          .values({
-            userId,
-            applicationId: app!.id,
-            planId: freePlan.id,
-            isActive: true,
-          })
-          .onConflictDoNothing();
-      }
-    }
-
-    // Suppress unused variable warning for userRole (returned for completeness)
-    void userRole;
+    const view = await fetchOauthClientView(created.application.slug);
 
     const response: Record<string, unknown> = {
       application: withResourceWebhookSecret(
-        mergeOauthView(app!, {
-          enableEndSession: data.enableEndSession,
-          postLogoutRedirectUris: effectivePostLogoutRedirectUris(
-            data.postLogoutRedirectUris,
-            data.url,
-          ),
-          ...backchannelLogoutValues(data),
-          requirePKCE: effectiveRequirePKCE(data),
-          tokenEndpointAuthMethod: effectiveTokenEndpointAuthMethod(data),
-          tokenEndpointAuthMethodExplicit:
-            data.tokenEndpointAuthMethod !== undefined,
-        }),
+        mergeOauthView(created.application, view),
       ),
-      clientId: data.slug,
+      clientId: created.clientId,
     };
-    // Secret shown once — not persisted in plaintext. Public clients have no secret.
-    if (rawSecret) response.clientSecret = rawSecret;
-
-    // Register the app URL as a protected OAuth resource (RFC 8707) and CORS
-    // origin immediately. Takes effect on the next request — no restart needed.
-    if (data.url) {
-      addCorsOrigin(data.url);
-    }
-    await replaceClientResource({
-      clientId: data.slug,
-      identifier: data.url ?? null,
-      name: data.name,
-      allowedResources: data.allowedResources,
-    });
-
-    // Announced last: the row and every bootstrap write above are committed by
-    // now, so a client that reacts by re-reading sees the finished application.
-    publishEvent("application.changed", [ADMIN_ROOM]);
+    if (created.clientSecret) response.clientSecret = created.clientSecret;
 
     await reply.status(201).send(response);
   });

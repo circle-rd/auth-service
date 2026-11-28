@@ -52,6 +52,14 @@ All notable changes to auth-service are documented in this file. The format foll
   while preserving existing roles; the route is HMAC-authenticated with a timestamp and
   fails closed when `LANDING_INTERNAL_SECRET` is unset. No Stripe key or billing logic is
   added to auth-service.
+- Optional MCP server (`MCP_ENABLED`, default `false`): stateless Streamable HTTP at
+  `/mcp`, OAuth-protected with a JWT carrying `mcp:invoke` and `applications:write`
+  for the MCP resource, and restricted to `developer`, `admin` or `superadmin` roles.
+  RFC 9728 metadata at `/.well-known/oauth-protected-resource`. Tools create and manage
+  applications, return language-specific configuration for `@circle-rd/auth-ai`
+  (TypeScript), `auth-ai` (Python) and `auth-ai` (Rust), and never persist or re-expose
+  a client secret. Application creation was extracted into
+  `services/applications/create.ts`, shared with the admin and developer routes.
 - Personal gateway keys: opaque `cgk_` consumer credentials issued by
   auth-service (`GET`/`POST`/`DELETE /api/user/gateway-keys`), resolved by the
   LiteLLM hook on every request through

@@ -22,6 +22,13 @@ const ADMIN_RANK = ROLE_RANKS.get("admin") ?? 10;
 /** Roles allowed on the administration surface. */
 export const ADMIN_ROLES: readonly string[] = ["admin", "superadmin"];
 
+/** Roles allowed to create and manage their own applications (and use MCP). */
+export const DEVELOPER_ROLES: readonly string[] = [
+  "developer",
+  "admin",
+  "superadmin",
+];
+
 // Each dashboard lists the roles that may read it, so a dedicated role can be
 // granted one view later without widening the others.
 export const DASHBOARD_ROLES = {

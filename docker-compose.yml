@@ -132,6 +132,12 @@ services:
       # Stripe (optional).
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Signed callbacks from the onboarding backend.
+      LANDING_INTERNAL_SECRET: ${LANDING_INTERNAL_SECRET:-}
+      LANDING_INTERNAL_MAX_SKEW_S: ${LANDING_INTERNAL_MAX_SKEW_S:-300}
+      # MCP server (disabled by default).
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_ALLOWED_CLIENT_IDS: ${MCP_ALLOWED_CLIENT_IDS:-}
 
       # Wallet: starting rate and margin for the price of LLM usage (a superadmin
       # edits them in the admin interface afterwards) and bounds of an online

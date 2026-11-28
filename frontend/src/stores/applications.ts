@@ -27,7 +27,7 @@ export const useApplicationsStore = defineStore('applications', () => {
     applications.value = applications.value.filter(a => a.id !== id);
   }
 
-  async function updateApplication(id: string, body: Partial<appsApi.CreateApplicationBody>) {
+  async function updateApplication(id: string, body: appsApi.UpdateApplicationBody) {
     const res = await appsApi.updateApplication(id, body);
     const idx = applications.value.findIndex(a => a.id === id);
     if (idx >= 0) applications.value[idx] = res.application;

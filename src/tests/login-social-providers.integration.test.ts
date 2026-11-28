@@ -46,9 +46,10 @@ describe("Login page social providers (integration)", () => {
     handle = await makeAuthServer();
     await cleanDb();
     await db.insert(applications).values([
-      { name: "Inherits", slug: "inherits", enabledSocialProviders: null },
-      { name: "Github only", slug: "github-only", enabledSocialProviders: ["github"] },
-      { name: "No social", slug: "no-social", enabledSocialProviders: [] },
+      { name: "Inherits", slug: "inherits", enabledSocialProviders: null, demoMode: false },
+      { name: "Github only", slug: "github-only", enabledSocialProviders: ["github"], demoMode: false },
+      { name: "No social", slug: "no-social", enabledSocialProviders: [], demoMode: false },
+      { name: "Demo", slug: "demo-app", enabledSocialProviders: null },
     ]);
   });
 
@@ -106,5 +107,11 @@ describe("Login page social providers (integration)", () => {
       "/login?redirectTo=%2Fx&client_id=inherits",
     );
     expect(await link("?redirectTo=/x")).toBe("/login?redirectTo=%2Fx");
+  });
+
+  it("flags a demo application's sign-in page with the platform banner", async () => {
+    const res = await handle.app.inject({ method: "GET", url: "/login?client_id=demo-app" });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain("DEMO MODE");
   });
 });

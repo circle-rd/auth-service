@@ -61,8 +61,9 @@ import {
 import { phoneVerificationResetSet } from "../../services/phone.js";
 
 // superadmin cannot be assigned via API — it is provisioned only at bootstrap via env vars.
+// `developer` is assigned here by admins, or granted automatically once a card is verified.
 const updateUserSchema = profileFieldsSchema.extend({
-  role: z.enum(["user", "admin"]).optional(),
+  role: z.enum(["user", "developer", "admin"]).optional(),
   isMfaRequired: z.boolean().optional(),
   // Manual overrides until the SMS and age providers are wired.
   phoneVerified: z.boolean().optional(),

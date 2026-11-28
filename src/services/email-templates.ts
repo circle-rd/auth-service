@@ -34,6 +34,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderPlainString, renderTemplateString } from "./template-engine.js";
 import { APP_SLUG_RE } from "./templates.js";
+import { DEMO_TEXT_NOTICE, withDemoBanner } from "./demo-mode.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BUILTIN_EMAIL_TEMPLATES_DIR = join(
@@ -138,6 +139,10 @@ function wrapEmailLayout(
   const font =
     "'Inter','Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif";
   const initial = escapeHtml(appName.trim().charAt(0).toUpperCase() || "A");
+  const demoRow =
+    vars.demoMode === true
+      ? `<tr><td align="center" style="padding:8px 36px;background-color:#fef3c7;border-bottom:1px solid #fcd34d;color:#92400e;font-family:${font};font-size:12px;font-weight:700;line-height:1.4;letter-spacing:0.12em;text-transform:uppercase;">DEMO MODE</td></tr>`
+      : "";
 
   const brand = hasLogo
     ? `<img src="cid:${escapeHtml(logoCid)}" alt="${appName}" width="44" height="44" style="display:block;width:44px;height:44px;border:0;outline:none;text-decoration:none;border-radius:12px;" />`
@@ -170,6 +175,7 @@ function wrapEmailLayout(
 <tr><td align="center" style="padding:40px 16px;">
 <table role="presentation" class="email-shell" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:16px;overflow:hidden;font-family:${font};">
 <tr><td height="3" bgcolor="#2563eb" style="height:3px;background-color:#2563eb;line-height:3px;font-size:0;">&nbsp;</td></tr>
+${demoRow}
 <tr><td class="email-pad" style="padding:28px 36px 0;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td width="44" valign="middle" style="width:44px;vertical-align:middle;">${brand}</td>
@@ -255,19 +261,25 @@ export function renderEmail(
   // future include/partial resolves relative to the template dir if needed.
   // The file already contains the frontmatter, so we render a sliced string.
   const innerHtml = renderTemplateString(htmlPart ?? "", vars).trim();
-  const text =
+  const text = withDemoText(
     textPart !== undefined
       ? renderPlainString(textPart, vars).trim()
-      : htmlToText(innerHtml);
+      : htmlToText(innerHtml),
+    vars,
+  );
 
   // Bundled templates get the shared branded shell; external overrides are
-  // rendered verbatim so tenants keep full control.
+  // rendered verbatim so tenants keep full control, but they still carry the
+  // platform demo warning.
   const preheader = fm.preheader
     ? renderPlainString(fm.preheader, vars).trim()
     : undefined;
-  const html = path.startsWith(BUILTIN_EMAIL_TEMPLATES_DIR)
+  const bundled = path.startsWith(BUILTIN_EMAIL_TEMPLATES_DIR);
+  const html = bundled
     ? wrapEmailLayout(innerHtml, vars, preheader)
-    : innerHtml;
+    : vars.demoMode === true
+      ? withDemoBanner(innerHtml)
+      : innerHtml;
 
   return {
     subject,
@@ -276,4 +288,8 @@ export function renderEmail(
     from: fm.from,
     replyTo: fm.replyTo,
   };
+}
+
+function withDemoText(text: string, vars: Record<string, unknown>): string {
+  return vars.demoMode === true ? `${DEMO_TEXT_NOTICE}\n\n${text}` : text;
 }

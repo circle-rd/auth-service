@@ -1052,6 +1052,9 @@ export const auth = betterAuth({
       defaultRole: "user",
       roles: {
         user: role({}),
+        // Developers hold no administration permission: the role only marks
+        // ownership of their own applications, enforced by the owner routes.
+        developer: role({}),
         // Admins can list/get/create users and manage sessions, but CANNOT set roles
         // or change passwords via the native BetterAuth admin API. Those operations
         // go through our custom routes which enforce the role hierarchy.

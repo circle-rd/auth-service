@@ -59,6 +59,15 @@ export const applications = pgTable(
     // sign-in) provisioned by scripts: hidden from the admin list by default and
     // not deletable.
     isSystem: boolean("is_system").notNull().default(false),
+    // Demo applications are flagged as such on their sign-in pages and e-mails.
+    // Every application starts in demo; only an administrator switches it to
+    // production.
+    demoMode: boolean("demo_mode").notNull().default(true),
+    // Account that created the application, as organizations record theirs.
+    // Nullable: applications provisioned by scripts have no creator.
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     url: text("url"),
     // RFC 8707 resource identifiers (other applications' URLs, e.g. LiteLLM)
     // this application may request access tokens for.
@@ -80,6 +89,7 @@ export const applications = pgTable(
   },
   (t) => [
     uniqueIndex("applications_slug_idx").on(t.slug),
+    index("applications_created_by_idx").on(t.createdBy),
     // `u-` is the namespace of user-owned resources, so no slug may use it.
     check("applications_slug_namespace_check", sql`${t.slug} !~ '^u-'`),
     check(

@@ -1,11 +1,23 @@
 /**
- * Platform role ranking shared by the auth instance and the admin routes.
+ * Platform role hierarchy shared by the auth instance and the admin routes.
+ *
+ * Ranks follow the Unix convention: the lower the rank, the more privileged the
+ * role (root is 0). The gaps leave room for intermediate roles. A user holding
+ * several roles (comma-separated) takes the best of them.
  *
  * Kept in its own module (rather than `auth.ts`) so route plugins can reuse the
  * hierarchy without importing the BetterAuth instance.
  */
 
-const ROLE_RANK: Record<string, number> = { user: 0, admin: 1, superadmin: 2 };
+const ROLE_RANKS = new Map<string, number>([
+  ["superadmin", 0],
+  ["admin", 10],
+  ["developer", 100],
+  ["user", 1000],
+]);
+
+const USER_RANK = ROLE_RANKS.get("user") ?? 1000;
+const ADMIN_RANK = ROLE_RANKS.get("admin") ?? 10;
 
 /** Roles allowed on the administration surface. */
 export const ADMIN_ROLES: readonly string[] = ["admin", "superadmin"];
@@ -35,27 +47,36 @@ export function hasAnyRole(
   return allowed.some((entry) => owned.includes(entry));
 }
 
+/**
+ * The most privileged rank a role list grants. Unknown names and an empty role
+ * count as plain users, so an unrecognised value never raises a privilege.
+ */
 export function roleRank(role: string | null | undefined): number {
-  return Math.max(0, ...rolesOf(role).map((entry) => ROLE_RANK[entry] ?? 0));
+  const ranks = rolesOf(role).map(
+    (entry) => ROLE_RANKS.get(entry) ?? USER_RANK,
+  );
+  return ranks.length === 0 ? USER_RANK : Math.min(...ranks);
 }
 
-/** A caller may only manage users that strictly outrank below them. */
+/** A caller may only manage users that rank strictly below them. */
 export function canManageRole(
   callerRole: string | null | undefined,
   targetRole: string | null | undefined,
 ): boolean {
-  return roleRank(callerRole) > roleRank(targetRole);
+  return roleRank(callerRole) < roleRank(targetRole);
 }
 
 /**
  * Admin-route policy, intentionally looser than `canManageRole`: a superadmin
  * may target anyone (including other superadmins, which the last-superadmin
- * guard in the delete route relies on) while an admin may only target
- * non-admin users.
+ * guard in the delete route relies on) while an admin may target any account
+ * ranked below the admin role, such as developers and plain users.
  */
 export function canAdminTargetUser(
   callerRole: string | null | undefined,
   targetRole: string | null | undefined,
 ): boolean {
-  return hasAnyRole(callerRole, ["superadmin"]) || roleRank(targetRole) < 1;
+  return (
+    hasAnyRole(callerRole, ["superadmin"]) || roleRank(targetRole) > ADMIN_RANK
+  );
 }

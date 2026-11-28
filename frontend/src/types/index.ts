@@ -7,7 +7,7 @@ export interface User {
   createdAt: string
   updatedAt: string
   twoFactorEnabled: boolean | null
-  role: 'superadmin' | 'admin' | 'user' | null
+  role: 'superadmin' | 'admin' | 'developer' | 'user' | null
   banned: boolean | null
   banReason: string | null
   banExpires: string | null
@@ -111,6 +111,8 @@ export interface Application {
   skipConsent: boolean
   isMfaRequired: boolean
   allowRegister: boolean
+  /** Demo applications are flagged on their auth pages and e-mails; only administrators switch them to production. */
+  demoMode: boolean
   /** `delegated`: Auth Service serves the subscribe, invoices and usage pages of the app. */
   billingMode: 'none' | 'delegated'
   /** Per-application owner sharing switch; effective only with the global flag. */

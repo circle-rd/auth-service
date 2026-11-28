@@ -60,7 +60,7 @@ const importResults = ref<ImportResultRow[] | null>(null);
 const importFileName = ref('');
 
 const createForm = ref({ name: '', email: '', password: '', role: 'user' as 'user' | 'admin' });
-const editForm = ref({ name: '', role: 'user' as 'user' | 'admin', isMfaRequired: undefined as boolean | undefined });
+const editForm = ref({ name: '', role: 'user' as 'user' | 'developer' | 'admin', isMfaRequired: undefined as boolean | undefined });
 const formLoading = ref(false);
 const formError = ref('');
 
@@ -127,6 +127,7 @@ function roleBadgeVariant(role: string | null) {
 const assignableRoleOptions = computed(() => {
   const opts: SelectOption[] = [
     { value: 'user', label: t('users.user'), description: t('users.roleDescUser'), icon: UserIcon },
+    { value: 'developer', label: t('users.developer'), description: t('users.roleDescDeveloper'), icon: UserIcon },
   ];
   if (auth.isSuperAdmin()) {
     opts.push({ value: 'admin', label: t('users.admin'), description: t('users.roleDescAdmin'), icon: Shield });
@@ -137,7 +138,7 @@ const assignableRoleOptions = computed(() => {
 function openEdit(user: User) {
   selectedUser.value = user;
   // If target is superadmin, show as read-only (role won't be in assignable options)
-  const role = (user.role === 'admin' ? 'admin' : 'user') as 'user' | 'admin';
+  const role = (user.role === 'admin' || user.role === 'developer' ? user.role : 'user') as 'user' | 'developer' | 'admin';
   editForm.value = { name: user.name, role, isMfaRequired: user.isMfaRequired ?? undefined };
   showEditModal.value = true;
   actionMenuUser.value = null;
@@ -401,7 +402,7 @@ const createModalTags = computed(() => {
 const editModalTags = computed(() => {
   const tags: Array<{ label: string; variant: 'error' | 'warning' | 'neutral' }> = [];
   const role = editForm.value.role;
-  tags.push({ label: role === 'admin' ? t('users.admin') : t('users.user'), variant: role === 'admin' ? 'warning' : 'neutral' });
+  tags.push({ label: t(`users.${role}`), variant: role === 'admin' ? 'warning' : 'neutral' });
   return tags;
 });
 </script>

@@ -29,6 +29,8 @@ import {
   Pencil,
   Power,
   PowerOff,
+  FlaskConical,
+  Rocket,
   RefreshCw,
   Trash2,
   Globe,
@@ -153,6 +155,14 @@ async function handleRotate() {
   }
 }
 
+async function toggleDemo(app: Application) {
+  const message = app.demoMode ? t('applications.goProductionConfirm') : t('applications.backToDemoConfirm');
+  if (!window.confirm(message)) return;
+  await store.updateApplication(app.id, { demoMode: !app.demoMode });
+  toast.success(t(app.demoMode ? 'applications.goProductionDone' : 'applications.backToDemoDone'));
+  actionMenu.value = null;
+}
+
 async function toggleActive(app: Application) {
   await store.updateApplication(app.id, { isActive: !app.isActive });
   toast.success(`Application ${!app.isActive ? 'activated' : 'deactivated'}`);
@@ -254,6 +264,13 @@ function formatDate(iso: string) {
                   {{ app.isActive ? t('common.deactivate') : t('common.activate') }}
                 </button>
                 <button
+                  @click="toggleDemo(app)"
+                  class="w-full text-left px-3 py-2.5 text-sm text-surface-300 hover:text-surface-100 hover:bg-surface-700/50 flex items-center gap-2"
+                >
+                  <component :is="app.demoMode ? Rocket : FlaskConical" class="w-4 h-4" />
+                  {{ app.demoMode ? t('applications.goProduction') : t('applications.backToDemo') }}
+                </button>
+                <button
                   v-if="!app.isPublic"
                   @click="
                     selectedApp = app;
@@ -286,6 +303,9 @@ function formatDate(iso: string) {
                   dot
                 >
                   {{ app.isActive ? t('common.active') : t('common.inactive') }}
+                </BaseBadge>
+                <BaseBadge :variant="app.demoMode ? 'warning' : 'success'" size="sm">
+                  {{ app.demoMode ? t('applications.demoBadge') : t('applications.prodBadge') }}
                 </BaseBadge>
                 <BaseBadge variant="neutral" size="sm">
                   <component :is="app.isPublic ? Globe : Lock" class="w-3 h-3" />

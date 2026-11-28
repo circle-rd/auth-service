@@ -15,6 +15,7 @@
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withDemoBanner } from "./demo-mode.js";
 import { renderTemplateFile } from "./template-engine.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -206,6 +207,8 @@ export interface TemplateVars {
   authUrl: string;
   oauthQuery?: string;
   allowRegister?: boolean;
+  // Applications still in demo mode get the platform banner on every page.
+  demoMode?: boolean;
   organizationsJson?: string;
   // `socialProvidersJson` is what the page should show first (already narrowed
   // by last-used method on the login page); `socialProvidersAllJson` is the
@@ -358,5 +361,6 @@ export function renderAuthPage(
     ...errorCopy(vars.errorCode),
   };
 
-  return renderTemplateFile(path, it);
+  const html = renderTemplateFile(path, it);
+  return vars.demoMode === true ? withDemoBanner(html) : html;
 }

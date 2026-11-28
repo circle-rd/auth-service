@@ -48,6 +48,8 @@ const updateAppSchema = createAppSchema
   .extend({
     isActive: z.boolean().optional(),
     isSystem: z.boolean().optional(),
+    // Demo to production switch: administrators only (this route is admin-gated).
+    demoMode: z.boolean().optional(),
     requirePKCE: z.boolean().optional(),
     tokenEndpointAuthMethod: z
       .enum(["client_secret_basic", "client_secret_post"])

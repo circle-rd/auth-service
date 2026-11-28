@@ -32,7 +32,14 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
-- Personal gateway keys: opaque `cgk_` consumer credentials issued by
+- Platform role `developer`, between `admin` and `user`. It grants no administration
+  permission; admins assign it through `PATCH /api/admin/users/:id`.
+- Application demo mode: `applications.demo_mode` (default `true`, existing applications
+  included) and `applications.created_by`. Applications are created in demo mode; only an
+  administrator switches an application to production with `PATCH /api/admin/applications/:id`
+  (`demoMode`). A demo application shows a `DEMO MODE` banner on its built-in and custom auth
+  pages and on every e-mail; `GET /api/app-config` reports `demoMode`.
+
   auth-service (`GET`/`POST`/`DELETE /api/user/gateway-keys`), resolved by the
   LiteLLM hook on every request through
   `POST /api/internal/gateway/personal-keys/entitlements`. A key is bound to

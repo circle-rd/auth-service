@@ -183,6 +183,10 @@ export async function applicationCreateRoutes(
           isActive: data.isActive,
           isPublic: data.isPublic,
           isSystem: data.isSystem,
+          // Every new application starts in demo: switching to production is an
+          // administrator action on an existing application, never a creation option.
+          demoMode: true,
+          createdBy: creatorId,
           skipConsent: data.skipConsent,
           isMfaRequired: data.isMfaRequired,
           allowRegister: data.allowRegister,

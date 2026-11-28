@@ -39,7 +39,20 @@ All notable changes to auth-service are documented in this file. The format foll
   administrator switches an application to production with `PATCH /api/admin/applications/:id`
   (`demoMode`). A demo application shows a `DEMO MODE` banner on its built-in and custom auth
   pages and on every e-mail; `GET /api/app-config` reports `demoMode`.
-
+- Admins can create a `developer` account directly (`role` on `POST /api/admin/users`),
+  alongside `PATCH /api/admin/users/:id`.
+- Owner-scoped developer API (`/api/developer/applications`): list, read, create, rename,
+  update and delete only the applications the caller owns. A developer-created application
+  attaches its creator alone; system, billing, protected-resource and demo/production fields
+  stay administrator settings. `DELETE` was extracted into `services/applications/delete.ts`
+  so the admin and developer surfaces share one implementation.
+- Card verification on the user profile (`cardVerified`, `cardVerifiedAt`,
+  `cardVerificationMethod`) and the signed onboarding callback
+  `POST /api/internal/landing/users/:id/verifications`. A verified card grants `developer`
+  while preserving existing roles; the route is HMAC-authenticated with a timestamp and
+  fails closed when `LANDING_INTERNAL_SECRET` is unset. No Stripe key or billing logic is
+  added to auth-service.
+- Personal gateway keys: opaque `cgk_` consumer credentials issued by
   auth-service (`GET`/`POST`/`DELETE /api/user/gateway-keys`), resolved by the
   LiteLLM hook on every request through
   `POST /api/internal/gateway/personal-keys/entitlements`. A key is bound to

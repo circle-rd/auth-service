@@ -68,16 +68,18 @@ const updateUserSchema = profileFieldsSchema.extend({
   // Manual overrides until the SMS and age providers are wired.
   phoneVerified: z.boolean().optional(),
   ageVerified: z.boolean().optional(),
+  // Also written by the onboarding backend; an admin may correct it here.
+  cardVerified: z.boolean().optional(),
 });
 
 const createUserSchema = z.object({
   name: z.string().min(1).max(100),
   email: z.string().email(),
   password: z.string().min(8),
-  // Only superadmin can create admin users. "superadmin" is never assignable via API.
-  // The default is not forwarded to BetterAuth: the native endpoint demands
-  // `user:set-role` as soon as a role is present, and `admin` does not hold it.
-  role: z.enum(["user", "admin"]).default("user"),
+  // Only superadmin can create admin users. "superadmin" is never assignable
+  // via API. `developer` is assignable by any admin; it is applied after the
+  // native create so the admin role does not need `user:set-role`.
+  role: z.enum(["user", "developer", "admin"]).default("user"),
 });
 
 const setPasswordSchema = z.object({
@@ -214,11 +216,9 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
     try {
       const result = await auth.api.createUser({
         headers: fromNodeHeaders(req.headers),
-        // Forward `role` only when an explicit non-default role is requested:
-        // the native endpoint requires `user:set-role` for ANY supplied role
-        // and `admin` deliberately lacks it. Without the field BetterAuth
-        // applies the plugin's `defaultRole` ("user"), which is exactly what a
-        // plain admin is allowed to provision.
+        // Forward `role` only for admins: the native endpoint requires
+        // `user:set-role` for ANY supplied role and `admin` deliberately lacks
+        // it. A developer is promoted below through the controlled DB path.
         body: {
           name,
           email,
@@ -226,6 +226,20 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
           ...(role === "admin" ? { role } : {}),
         },
       });
+
+      if (role === "developer") {
+        const adapter = (await auth.$context).internalAdapter;
+        await mutateUserAndRefreshSnapshots(
+          adapter,
+          result.user.id,
+          async (tx) => {
+            await tx
+              .update(userTable)
+              .set({ role: "developer" })
+              .where(eq(userTable.id, result.user.id));
+          },
+        );
+      }
       // The native `/admin/create-user` endpoint does not trigger the
       // verification mail that `/sign-up/email` sends, so an admin-provisioned
       // account would otherwise stay unverified with no mail. Sent without a
@@ -242,7 +256,12 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
             ),
           );
       }
-      await reply.status(201).send({ user: result.user });
+      await reply.status(201).send({
+        user: {
+          ...result.user,
+          role: role === "developer" ? role : result.user.role,
+        },
+      });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to create user";
       throw ERR.USR_003(msg);
@@ -411,7 +430,8 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
       parsed.data.phone !== undefined && parsed.data.phone !== targetRow.phone;
     const verificationChanged =
       parsed.data.phoneVerified !== undefined ||
-      parsed.data.ageVerified !== undefined;
+      parsed.data.ageVerified !== undefined ||
+      parsed.data.cardVerified !== undefined;
     const changed =
       role !== undefined ||
       profileChanged ||
@@ -460,6 +480,7 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
               ? false
               : parsed.data.phoneVerified;
             const ageVerified = parsed.data.ageVerified;
+            const cardVerified = parsed.data.cardVerified;
             await tx
               .update(userTable)
               .set({
@@ -479,6 +500,13 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
                       ageVerified,
                       ageVerifiedAt: ageVerified ? now : null,
                       ageVerificationMethod: ageVerified ? "admin" : null,
+                    }
+                  : {}),
+                ...(cardVerified !== undefined
+                  ? {
+                      cardVerified,
+                      cardVerifiedAt: cardVerified ? now : null,
+                      cardVerificationMethod: cardVerified ? "admin" : null,
                     }
                   : {}),
                 updatedAt: now,

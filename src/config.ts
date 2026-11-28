@@ -339,6 +339,16 @@ const envSchema = z
     STRIPE_SECRET_KEY: z.string().optional(),
     STRIPE_WEBHOOK_SECRET: z.string().optional(),
 
+    // Shared secret for signed callbacks from the onboarding backend. When
+    // unset, the internal landing routes are disabled (503).
+    LANDING_INTERNAL_SECRET: z.string().min(32).optional(),
+    LANDING_INTERNAL_MAX_SKEW_S: z.coerce
+      .number()
+      .int()
+      .min(10)
+      .max(3600)
+      .default(300),
+
     // Bounds of an online wallet top-up, in whole euros. Currency conversion for
     // the customer is delegated to Stripe (Adaptive Pricing).
     WALLET_TOPUP_MIN_EUR: z.coerce.number().int().positive().default(5),
@@ -610,6 +620,10 @@ export const config = {
   stripe: {
     secretKey: parsed.data.STRIPE_SECRET_KEY,
     webhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET,
+  },
+  landing: {
+    internalSecret: parsed.data.LANDING_INTERNAL_SECRET,
+    maxSkewSeconds: parsed.data.LANDING_INTERNAL_MAX_SKEW_S,
   },
   wallet: {
     minTopupCents: parsed.data.WALLET_TOPUP_MIN_EUR * 100,

@@ -39,6 +39,7 @@ interface UserClaims {
   phone_number_verified?: boolean | null;
   // Proprietary age claim: true only for a verified 18+ proof.
   age_verified?: boolean | null;
+  card_verified?: boolean | null;
   // features scope extras
   plan?: string; // Human-readable plan name
 }
@@ -63,6 +64,7 @@ export async function getUserClaims(
     phone?: string | null;
     phoneVerified?: boolean | null;
     ageVerified?: boolean | null;
+    cardVerified?: boolean | null;
     updatedAt?: Date | null;
     middleName?: string | null;
     profileUrl?: string | null;
@@ -104,6 +106,7 @@ export async function getUserClaims(
       if (profile.company) claims.company = profile.company;
       if (profile.image) claims.picture = profile.image;
       claims.age_verified = profile.ageVerified === true;
+      claims.card_verified = profile.cardVerified === true;
       if (profile.middleName) claims.middle_name = profile.middleName;
       if (profile.profileUrl) claims.profile = profile.profileUrl;
       if (profile.website) claims.website = profile.website;

@@ -595,6 +595,22 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
+      cardVerified: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+      },
+      cardVerifiedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      cardVerificationMethod: {
+        type: "string",
+        required: false,
+        input: false,
+      },
       // Internal routing flag, never part of a session response.
       autoEnrollEligible: {
         type: "boolean",
@@ -1205,6 +1221,8 @@ export const auth = betterAuth({
             boolean | null | undefined,
           ageVerified: (user as Record<string, unknown>).ageVerified as
             boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1289,6 +1307,8 @@ export const auth = betterAuth({
             boolean | null | undefined,
           ageVerified: (user as Record<string, unknown>).ageVerified as
             boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1363,6 +1383,8 @@ export const auth = betterAuth({
             phoneVerified: (user as Record<string, unknown>).phoneVerified as
               boolean | null | undefined,
             ageVerified: (user as Record<string, unknown>).ageVerified as
+              boolean | null | undefined,
+            cardVerified: (user as Record<string, unknown>).cardVerified as
               boolean | null | undefined,
             updatedAt: (user as Record<string, unknown>).updatedAt as
               Date | null | undefined,

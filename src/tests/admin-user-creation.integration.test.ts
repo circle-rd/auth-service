@@ -124,6 +124,30 @@ describe("admin user creation — issue #58", () => {
     expect(await roleOf("escalated@example.com")).toBeUndefined();
   });
 
+  it("lets an admin create a developer ex nihilo", async () => {
+    const { cookie } = await signUpAndSignIn(handle, {
+      email: "developer-maker@example.com",
+      password: "Password123!",
+      name: "Admin",
+      remoteAddress: "10.3.0.1",
+    });
+    await promoteTo(cookie, "admin");
+
+    const res = await handle.app.inject({
+      method: "POST",
+      url: "/api/admin/users",
+      headers: jsonHeaders(cookie),
+      payload: {
+        name: "New Developer",
+        email: "new-developer@example.com",
+        password: "Password123!",
+        role: "developer",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(await roleOf("new-developer@example.com")).toBe("developer");
+  });
+
   it("lets a superadmin create an admin user", async () => {
     const { cookie } = await signUpAndSignIn(handle, {
       email: "superadmin@example.com",

@@ -58,6 +58,11 @@ import {
 const DEFAULT_PLAN_NAME = "free";
 import { DEFAULT_MACHINE_SCOPES } from "../../services/machine-scopes.js";
 
+export interface ApplicationCreateOptions {
+  /** Developer surface: only the creator is attached, and privileged fields are refused. */
+  ownerScoped?: boolean;
+}
+
 export const createAppSchema = z.object({
   name: z.string().min(1).max(100),
   slug: z
@@ -124,6 +129,7 @@ export const createAppSchema = z.object({
 
 export async function applicationCreateRoutes(
   fastify: FastifyInstance,
+  opts: ApplicationCreateOptions = {},
 ): Promise<void> {
   // POST /api/admin/applications
   fastify.post("/", async (req, reply) => {
@@ -132,6 +138,20 @@ export async function applicationCreateRoutes(
       throw ERR.APP_001("Invalid application data", parsed.error.flatten());
     }
     const data = parsed.data;
+    if (opts.ownerScoped) {
+      if (data.isSystem) {
+        throw ERR.AUTH_011("Only superadmins can create system applications");
+      }
+      if (data.billingMode !== "none") {
+        throw ERR.AUTH_011("Application billing is an administrator setting");
+      }
+      if (data.allowedResources.length > 0) {
+        throw ERR.AUTH_011("Protected resources are an administrator setting");
+      }
+      if (data.resourceWebhookUrl) {
+        throw ERR.AUTH_011("Resource webhooks are an administrator setting");
+      }
+    }
     if (data.autoShareRelayModels && !data.resourceSharingEnabled) {
       throw ERR.APP_001("Sharing relay models requires resource sharing");
     }
@@ -306,15 +326,16 @@ export async function applicationCreateRoutes(
     // c) Assign every existing superadmin — and the caller who just created the
     // application — to the app with the "admin" role and the "free" plan.
     if (adminRole && freePlan) {
-      const superadmins = await db
-        .select({ id: userTable.id })
-        .from(userTable)
-        .where(eq(userTable.role, "superadmin"));
-
-      // A superadmin creator is already listed by the query above, so the Set
-      // also guarantees it is never written twice.
-      const recipients = new Set(superadmins.map((sa) => sa.id));
-      recipients.add(creatorId);
+      const recipients = new Set<string>([creatorId]);
+      // Platform-created applications stay manageable by every superadmin.
+      // A developer-created application belongs to its creator alone.
+      if (!opts.ownerScoped) {
+        const superadmins = await db
+          .select({ id: userTable.id })
+          .from(userTable)
+          .where(eq(userTable.role, "superadmin"));
+        for (const superadmin of superadmins) recipients.add(superadmin.id);
+      }
 
       for (const userId of recipients) {
         // Grant access (upsert in case of edge-case duplicate)

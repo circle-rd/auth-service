@@ -2,10 +2,14 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderAuthPage } from "./templates.js";
 
 // The built-in login/register templates are used (no external templates dir).
 const NO_EXTERNAL_DIR = null;
+const BUILTIN_TEMPLATES_DIR = fileURLToPath(
+  new URL("../../templates", import.meta.url),
+);
 
 describe("renderAuthPage external volume without default/", () => {
   it("falls back to the built-in page when the volume only holds per-app overrides", () => {
@@ -463,6 +467,31 @@ describe("renderAuthPage", () => {
 
       expect(html).toContain('["google"]');
       expect(html).not.toContain("SOCIAL_PROVIDERS_ALL_JSON");
+    });
+  });
+
+  describe("demo-mode login banner placement", () => {
+    it("renders after the subtitle and before the login card", () => {
+      const html = renderAuthPage(
+        "login",
+        {
+          actionUrl: "/api/auth/sign-in/email",
+          redirectTo: "/",
+          appSlug: "test-app",
+          authUrl: "https://auth.example.com",
+          demoMode: true,
+        },
+        "test-app",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      const subtitleStart = html.indexOf('id="subtitle"');
+      const subtitleEnd = html.indexOf("</p>", subtitleStart) + "</p>".length;
+      const bannerStart = html.indexOf("DEMO MODE");
+      const cardStart = html.indexOf('<div class="card">', subtitleEnd);
+
+      expect(subtitleStart).toBeGreaterThanOrEqual(0);
+      expect(bannerStart).toBeGreaterThan(subtitleEnd);
+      expect(cardStart).toBeGreaterThan(bannerStart);
     });
   });
 });

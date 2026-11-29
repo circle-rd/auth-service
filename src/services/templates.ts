@@ -15,7 +15,7 @@
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withDemoBanner } from "./demo-mode.js";
+import { withDemoBanner, withDemoBannerAfterSubtitle } from "./demo-mode.js";
 import { renderTemplateFile } from "./template-engine.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -362,5 +362,8 @@ export function renderAuthPage(
   };
 
   const html = renderTemplateFile(path, it);
-  return vars.demoMode === true ? withDemoBanner(html) : html;
+  if (vars.demoMode !== true) return html;
+  return page === "login"
+    ? withDemoBannerAfterSubtitle(html)
+    : withDemoBanner(html);
 }

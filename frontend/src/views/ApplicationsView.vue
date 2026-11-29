@@ -54,7 +54,9 @@ const showSecretModal = ref(false);
 const showRotateConfirm = ref(false);
 const deleteLoading = ref(false);
 const rotateLoading = ref(false);
+const demoLoading = ref(false);
 const selectedApp = ref<Application | null>(null);
+const pendingDemoApp = ref<Application | null>(null);
 const newSecret = ref('');
 const actionMenu = ref<string | null>(null);
 const filterActive = ref('');
@@ -155,12 +157,20 @@ async function handleRotate() {
   }
 }
 
-async function toggleDemo(app: Application) {
-  const message = app.demoMode ? t('applications.goProductionConfirm') : t('applications.backToDemoConfirm');
-  if (!window.confirm(message)) return;
-  await store.updateApplication(app.id, { demoMode: !app.demoMode });
-  toast.success(t(app.demoMode ? 'applications.goProductionDone' : 'applications.backToDemoDone'));
-  actionMenu.value = null;
+async function toggleDemo() {
+  const app = pendingDemoApp.value;
+  if (!app) return;
+  demoLoading.value = true;
+  try {
+    await store.updateApplication(app.id, { demoMode: !app.demoMode });
+    toast.success(t(app.demoMode ? 'applications.goProductionDone' : 'applications.backToDemoDone'));
+    pendingDemoApp.value = null;
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : t('applications.saveFailed'));
+  } finally {
+    demoLoading.value = false;
+    actionMenu.value = null;
+  }
 }
 
 async function toggleActive(app: Application) {
@@ -264,7 +274,10 @@ function formatDate(iso: string) {
                   {{ app.isActive ? t('common.deactivate') : t('common.activate') }}
                 </button>
                 <button
-                  @click="toggleDemo(app)"
+                  @click="
+                    pendingDemoApp = app;
+                    actionMenu = null;
+                  "
                   class="w-full text-left px-3 py-2.5 text-sm text-surface-300 hover:text-surface-100 hover:bg-surface-700/50 flex items-center gap-2"
                 >
                   <component :is="app.demoMode ? Rocket : FlaskConical" class="w-4 h-4" />
@@ -410,6 +423,17 @@ function formatDate(iso: string) {
       :loading="deleteLoading"
       @confirm="handleDelete"
       @cancel="showDeleteConfirm = false"
+    />
+
+    <ConfirmDialog
+      :open="pendingDemoApp !== null"
+      :title="pendingDemoApp?.demoMode ? t('applications.goProduction') : t('applications.backToDemo')"
+      :message="pendingDemoApp?.demoMode ? t('applications.goProductionConfirm') : t('applications.backToDemoConfirm')"
+      :confirm-label="pendingDemoApp?.demoMode ? t('applications.goProduction') : t('applications.backToDemo')"
+      :dangerous="false"
+      :loading="demoLoading"
+      @confirm="toggleDemo"
+      @cancel="pendingDemoApp = null"
     />
   </AppLayout>
 </template>

@@ -167,6 +167,57 @@ describe("gateway inventory sync", () => {
     expect(rows[0]?.isActive).toBe(true);
   });
 
+  it("keeps a known tariff, marked stale, when /model/info fails, and defaults new models to free", async () => {
+    let detailsFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models"))
+          return json({ data: [{ id: "priced-x" }, { id: "new-x" }] });
+        if (url.endsWith("/model/info")) {
+          if (detailsFail) return new Response("boom", { status: 500 });
+          return json({
+            data: [
+              {
+                model_name: "priced-x",
+                litellm_params: { model: "openai/priced-x" },
+                model_info: {
+                  mode: "chat",
+                  input_cost_per_token: 0.000001,
+                  output_cost_per_token: 0.000002,
+                },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    detailsFail = true;
+    await syncGatewayInventory();
+
+    const rows = await db
+      .select({ litellmId: gatewayObjects.litellmId, metadata: gatewayObjects.metadata })
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.kind, "model"));
+    const pricing = Object.fromEntries(rows.map((row) => [row.litellmId, row.metadata.pricing]));
+    expect(pricing["priced-x"]).toEqual({
+      free: false,
+      inputPerToken: 0.000001,
+      outputPerToken: 0.000002,
+      source: "litellm",
+      stale: true,
+    });
+    expect(pricing["new-x"]).toEqual({
+      free: true,
+      inputPerToken: 0,
+      outputPerToken: 0,
+      source: "default-free",
+      stale: true,
+    });
+  });
+
   it("reports a change only when the active models moved", async () => {
     let models = [{ id: "gpt-x" }];
     vi.stubGlobal(

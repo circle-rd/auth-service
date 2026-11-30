@@ -96,6 +96,7 @@ beforeEach(() => {
     mcpServers: [],
     mcpToolPermissions: {},
     resources: [],
+    routing: {},
   });
   mockResolveKey.mockResolvedValue({
     keyId: KEY_ID,

@@ -53,6 +53,7 @@ def body(
     client="acme",
     ttl=60,
     key_id=None,
+    routing=None,
 ):
     expires = datetime.fromtimestamp(NOW + ttl, tz=timezone.utc).isoformat()
     payload = {
@@ -79,6 +80,8 @@ def body(
     }
     if key_id is not None:
         payload["keyId"] = key_id
+    if routing is not None:
+        payload["routing"] = routing
     return payload
 
 
@@ -169,6 +172,37 @@ class Resolver(unittest.IsolatedAsyncioTestCase):
 
     async def test_malformed_payload_is_unavailable(self) -> None:
         resolver, _ = self.resolver([FakeResponse(200, {"models": [1]})])
+        with self.assertRaises(entitlements.EntitlementsUnavailable):
+            await resolver.resolve("token-a", "user-1", "acme")
+
+    async def test_meta_model_aliases_are_parsed(self) -> None:
+        resolver, _ = self.resolver(
+            [
+                FakeResponse(
+                    200,
+                    body(
+                        routing={
+                            "raiversed/efficient": "gpt-x",
+                            "raiversed/frontier": None,
+                        }
+                    ),
+                )
+            ]
+        )
+        resolved = await resolver.resolve("token-a", "user-1", "acme")
+        self.assertEqual(resolved.routing, {"raiversed/efficient": "gpt-x"})
+
+    async def test_an_unknown_meta_model_is_refused(self) -> None:
+        resolver, _ = self.resolver(
+            [FakeResponse(200, body(routing={"raiversed/unknown": "gpt-x"}))]
+        )
+        with self.assertRaises(entitlements.EntitlementsUnavailable):
+            await resolver.resolve("token-a", "user-1", "acme")
+
+    async def test_a_non_string_meta_target_is_refused(self) -> None:
+        resolver, _ = self.resolver(
+            [FakeResponse(200, body(routing={"raiversed/free": 1}))]
+        )
         with self.assertRaises(entitlements.EntitlementsUnavailable):
             await resolver.resolve("token-a", "user-1", "acme")
 

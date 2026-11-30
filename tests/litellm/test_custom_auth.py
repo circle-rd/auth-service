@@ -119,6 +119,13 @@ class ClientRoutePolicy(unittest.TestCase):
                 self.assertFalse(self.allowed(method, path))
 
 
+class PostCustomAuthChecks(unittest.TestCase):
+    def test_key_model_allowlist_is_enforced_on_custom_auth(self) -> None:
+        import litellm
+
+        self.assertTrue(litellm.enable_post_custom_auth_checks)
+
+
 class EntitlementIdentity(unittest.TestCase):
     def test_accepts_eddsa_and_es256_tokens(self) -> None:
         self.assertIn("EdDSA", custom_auth.ALGORITHMS)
@@ -143,6 +150,7 @@ class EntitlementIdentity(unittest.TestCase):
                     owner_type="application",
                 ),
             ),
+            routing={"raiversed/efficient": "claude-x"},
             decision_id="decision-1",
             subject_id="user-1",
             client_id="acme",
@@ -152,6 +160,7 @@ class EntitlementIdentity(unittest.TestCase):
             entitlements,
         )
         self.assertEqual(identity.models, ["gpt-x", "claude-x"])
+        self.assertEqual(identity.aliases, {"raiversed/efficient": "claude-x"})
         self.assertEqual(identity.metadata["preferredUsername"], "alice")
         self.assertIsNone(identity.team_id)
         permission = identity.object_permission

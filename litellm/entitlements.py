@@ -12,7 +12,7 @@ import asyncio
 import hashlib
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
@@ -77,6 +77,11 @@ class EntitlementResource:
     owner_type: str
 
 
+ROUTING_META_NAMES = frozenset(
+    {"raiversed/free", "raiversed/efficient", "raiversed/frontier"}
+)
+
+
 @dataclass(frozen=True)
 class Entitlements:
     models: tuple[str, ...]
@@ -84,6 +89,7 @@ class Entitlements:
     mcp_servers: tuple[str, ...]
     mcp_tool_permissions: dict[str, tuple[str, ...]]
     resources: tuple[EntitlementResource, ...]
+    routing: dict[str, str] = field(default_factory=dict)
     # The signed decision that usage events must present, the person and the
     # application auth-service derived from the token, and when it stops holding.
     decision_id: str = ""
@@ -131,6 +137,20 @@ def _parse(body: Any) -> Entitlements:
         if not isinstance(server, str) or not server:
             raise EntitlementsUnavailable("invalid mcpToolPermissions")
         tools[server] = _strings(names, "mcpToolPermissions")
+    routing_raw = body.get("routing", {})
+    if routing_raw is None:
+        routing_raw = {}
+    if not isinstance(routing_raw, Mapping):
+        raise EntitlementsUnavailable("invalid routing")
+    routing: dict[str, str] = {}
+    for name, target in routing_raw.items():
+        if name not in ROUTING_META_NAMES:
+            raise EntitlementsUnavailable("invalid routing")
+        if target is None:
+            continue
+        if not isinstance(target, str) or not target:
+            raise EntitlementsUnavailable("invalid routing")
+        routing[name] = target
     resources_raw = body.get("resources", [])
     if not isinstance(resources_raw, list):
         raise EntitlementsUnavailable("invalid resources")
@@ -189,6 +209,7 @@ def _parse(body: Any) -> Entitlements:
         mcp_servers=mcp_servers,
         mcp_tool_permissions=tools,
         resources=tuple(resources),
+        routing=routing,
         decision_id=decision_id,
         subject_id=subject_id,
         client_id=client_id,

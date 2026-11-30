@@ -12,6 +12,12 @@ import {
   parseGatewayHardware,
   type GatewayHardware,
 } from "./gateway-hardware.js";
+import {
+  priceReadOf,
+  resolvePricing,
+  storedPricingOf,
+  type EffectivePricing,
+} from "./routing-plans/pricing.js";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const UPSERT_CHUNK = 100;
@@ -65,6 +71,8 @@ const modelDetailsSchema = z.object({
             reverse_name: z.string().nullish(),
             tags: z.array(z.string()).optional(),
             mode: z.string().nullish(),
+            input_cost_per_token: z.number().nonnegative().nullish(),
+            output_cost_per_token: z.number().nonnegative().nullish(),
             supports_function_calling: z.boolean().nullish(),
             supports_vision: z.boolean().nullish(),
             supports_video_input: z.boolean().nullish(),
@@ -89,6 +97,8 @@ interface ModelDetails {
   tags: Set<string>;
   hardware: GatewayHardware[];
   mode: string | null;
+  inputPerToken: number | null;
+  outputPerToken: number | null;
   supports: {
     functionCalling: boolean;
     vision: boolean;
@@ -106,6 +116,8 @@ function mergeModelDetails(
 ): void {
   target.router ||= isAutoRouter(litellmModel);
   if (!info) return;
+  target.inputPerToken ??= info.input_cost_per_token ?? null;
+  target.outputPerToken ??= info.output_cost_per_token ?? null;
   target.managedBy ??= info.managed_by ?? undefined;
   target.createdBy ??= info.created_by ?? undefined;
   target.clientId ??= info.client_id ?? undefined;
@@ -132,7 +144,11 @@ function isAutoRouter(litellmModel: string | null | undefined): boolean {
   );
 }
 
-async function fetchModelDetails(): Promise<Map<string, ModelDetails>> {
+type ModelDetailsRead =
+  | { status: "ok"; details: Map<string, ModelDetails> }
+  | { status: "unavailable" };
+
+async function fetchModelDetails(): Promise<ModelDetailsRead> {
   try {
     const parsed = modelDetailsSchema.parse(await gatewayGet("/model/info"));
     const details = new Map<string, ModelDetails>();
@@ -142,6 +158,8 @@ async function fetchModelDetails(): Promise<Map<string, ModelDetails>> {
         tags: new Set<string>(),
         hardware: [],
         mode: null,
+        inputPerToken: null,
+        outputPerToken: null,
         supports: {
           functionCalling: false,
           vision: false,
@@ -158,12 +176,13 @@ async function fetchModelDetails(): Promise<Map<string, ModelDetails>> {
       );
       details.set(row.model_name, entry);
     }
-    return details;
+    return { status: "ok", details };
   } catch (err) {
     // The listing still works without ownership details; provisioning the
-    // inventory key with /model/info restores them.
+    // inventory key with /model/info restores them. Prices are kept from the
+    // previous sync, marked stale, never read as free.
     logger.warn({ err }, "[res] LiteLLM model details are unavailable");
-    return new Map();
+    return { status: "unavailable" };
   }
 }
 
@@ -223,8 +242,10 @@ function activeMcpServer(server: z.infer<typeof mcpServerSchema>): boolean {
   return true;
 }
 
-async function fetchInventory(): Promise<InventoryRow[]> {
-  const [modelsRaw, agentsRaw, mcpRaw, details] = await Promise.all([
+async function fetchInventory(
+  previousPricing: ReadonlyMap<string, EffectivePricing>,
+): Promise<InventoryRow[]> {
+  const [modelsRaw, agentsRaw, mcpRaw, detailsRead] = await Promise.all([
     gatewayGet("/v1/models"),
     gatewayGet("/v1/agents"),
     gatewayGet("/v1/mcp/server"),
@@ -235,7 +256,14 @@ async function fetchInventory(): Promise<InventoryRow[]> {
   const parsedModels = modelListSchema.parse(modelsRaw);
   const models = Array.isArray(parsedModels) ? parsedModels : parsedModels.data;
   for (const model of models) {
-    const detail = details.get(model.id);
+    const detail =
+      detailsRead.status === "ok"
+        ? detailsRead.details.get(model.id)
+        : undefined;
+    const pricing = resolvePricing(
+      priceReadOf(detailsRead.status, detail ?? null),
+      previousPricing.get(model.id) ?? null,
+    );
     rows.set(`model:${model.id}`, {
       kind: "model",
       litellmId: model.id,
@@ -264,6 +292,7 @@ async function fetchInventory(): Promise<InventoryRow[]> {
               supports: detail.supports,
             }
           : {}),
+        pricing,
       },
     });
   }
@@ -319,7 +348,8 @@ export async function syncGatewayInventory(): Promise<{
 }> {
   if (!config.litellm.url) return { count: 0, changed: false };
   const syncStartedAt = new Date();
-  const rows = await fetchInventory();
+  const previousPricing = await mirroredPricing();
+  const rows = await fetchInventory(previousPricing);
   const before = await modelFingerprint();
   await db.transaction(async (tx) => {
     // Retire every mirrored row first so a provider id change cannot collide
@@ -369,6 +399,22 @@ export async function syncGatewayInventory(): Promise<{
   });
   const after = await modelFingerprint();
   return { count: rows.length, changed: before !== after };
+}
+
+async function mirroredPricing(): Promise<Map<string, EffectivePricing>> {
+  const rows = await db
+    .select({
+      litellmId: gatewayObjects.litellmId,
+      metadata: gatewayObjects.metadata,
+    })
+    .from(gatewayObjects)
+    .where(eq(gatewayObjects.kind, "model"));
+  const pricing = new Map<string, EffectivePricing>();
+  for (const row of rows) {
+    const stored = storedPricingOf(row.metadata);
+    if (stored) pricing.set(row.litellmId, stored);
+  }
+  return pricing;
 }
 
 async function modelFingerprint(): Promise<string> {

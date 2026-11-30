@@ -180,6 +180,7 @@ def _identity_from(
         user_id=subject_id,
         user_role=LitellmUserRoles.CUSTOMER,
         models=list(entitlements.models) or [NO_MODEL_SENTINEL],
+        aliases=dict(entitlements.routing),
         object_permission=_permission(entitlements),
         metadata={
             "azp": client_id,

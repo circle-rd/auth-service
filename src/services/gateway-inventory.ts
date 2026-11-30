@@ -6,6 +6,10 @@ import {
   type GatewayObjectKind,
 } from "../db/gateway-schema.js";
 import { logger } from "../logger.js";
+import {
+  emptyRoutingTargets,
+  resolveRoutingTargets,
+} from "./routing-plans/resolve-routing.js";
 import { syncAndAnnounce } from "./gateway-inventory-sync.js";
 import { listAccessibleResources } from "./resources/access.js";
 import type { CallerApplication } from "./resources/application-scope.js";
@@ -35,6 +39,7 @@ export interface GatewayEntitlements {
   mcpServers: string[];
   mcpToolPermissions: Record<string, string[]>;
   resources: GatewayEntitlementResource[];
+  routing: Record<string, string | null>;
 }
 
 type InventoryTarget =
@@ -146,6 +151,7 @@ export async function listGatewayEntitlements(
       mcpServers: [],
       mcpToolPermissions: {},
       resources: [],
+      routing: emptyRoutingTargets(),
     };
   }
   const links = await db
@@ -155,6 +161,7 @@ export async function listGatewayEntitlements(
       litellmId: gatewayObjects.litellmId,
       objectName: gatewayObjects.objectName,
       parentName: gatewayObjects.parentName,
+      metadata: gatewayObjects.metadata,
     })
     .from(resourceGatewayLinks)
     .innerJoin(
@@ -173,6 +180,7 @@ export async function listGatewayEntitlements(
   const byResource = new Map(links.map((link) => [link.resourceId, link]));
 
   const models = new Set<string>();
+  const modelMetadata = new Map<string, Record<string, unknown>>();
   const agents = new Set<string>();
   const mcpServers = new Set<string>();
   const serverLevel = new Set<string>();
@@ -182,8 +190,10 @@ export async function listGatewayEntitlements(
   for (const item of lite) {
     const link = byResource.get(item.resourceId);
     if (!link) continue;
-    if (link.kind === "model") models.add(link.objectName);
-    else if (link.kind === "agent") agents.add(link.litellmId);
+    if (link.kind === "model") {
+      models.add(link.objectName);
+      modelMetadata.set(link.objectName, link.metadata);
+    } else if (link.kind === "agent") agents.add(link.litellmId);
     else if (link.kind === "mcp_server") {
       mcpServers.add(link.objectName);
       serverLevel.add(link.objectName);
@@ -203,6 +213,18 @@ export async function listGatewayEntitlements(
     });
   }
 
+  const routing = await resolveRoutingTargets(
+    {
+      subjectId: userId,
+      applicationId: caller.slug,
+      pool: options.pool ?? null,
+    },
+    [...models].map((name) => ({
+      name,
+      metadata: modelMetadata.get(name) ?? {},
+    })),
+  );
+
   return {
     models: [...models],
     agents: [...agents],
@@ -213,5 +235,6 @@ export async function listGatewayEntitlements(
         .map(([server, names]) => [server, [...names]]),
     ),
     resources,
+    routing,
   };
 }

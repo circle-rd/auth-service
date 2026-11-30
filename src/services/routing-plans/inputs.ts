@@ -7,6 +7,7 @@ import type { RoutingCandidateInput } from "./plan.js";
 const modelMetadataSchema = z
   .object({
     mode: z.string().nullish(),
+    tags: z.array(z.string()).optional(),
     router: z.boolean().optional(),
     qualityTier: z.union([z.literal(1), z.literal(2), z.literal(3)]).nullish(),
     speedTier: z.enum(["fast", "medium", "slow"]).nullish(),
@@ -18,6 +19,21 @@ const modelMetadataSchema = z
  * candidate. A model without stored pricing is a newly announced model, free
  * by the Q6 rule; the next sync writes its tariff.
  */
+function modalityOfMetadata(
+  metadata: z.infer<typeof modelMetadataSchema>,
+): string | null {
+  if (metadata.mode) return metadata.mode;
+  const tags = metadata.tags ?? [];
+  if (tags.includes("embedding")) return "embedding";
+  if (tags.includes("image")) return "image_generation";
+  if (tags.includes("speech") || tags.includes("audio")) return "audio_speech";
+  if (tags.includes("video")) return "video_generation";
+  // Relay models often arrive without a mode or tags; they are text models by
+  // default, while an explicit non-text tag above still wins.
+  if (tags.length === 0 || tags.includes("text")) return "chat";
+  return null;
+}
+
 export function routingInputOf(
   model: GatewayModel,
 ): RoutingCandidateInput | null {
@@ -26,7 +42,7 @@ export function routingInputOf(
   const facts = modelFactsOf(model.metadata);
   return {
     model: model.name,
-    mode: metadata.mode ?? null,
+    mode: modalityOfMetadata(metadata),
     pricing:
       storedPricingOf(model.metadata) ??
       resolvePricing(

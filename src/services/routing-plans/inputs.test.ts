@@ -48,6 +48,36 @@ describe("routingInputOf", () => {
     });
   });
 
+  it("infers chat for an untagged relay model, and a tag still wins", () => {
+    expect(routingInputOf({ name: "u-a/x", metadata: { pricing } })?.mode).toBe(
+      "chat",
+    );
+    expect(
+      routingInputOf({
+        name: "u-a/e",
+        metadata: { tags: ["embedding"], pricing },
+      })?.mode,
+    ).toBe("embedding");
+    expect(
+      routingInputOf({ name: "u-a/i", metadata: { tags: ["image"], pricing } })
+        ?.mode,
+    ).toBe("image_generation");
+    expect(
+      routingInputOf({ name: "u-a/s", metadata: { tags: ["speech"], pricing } })
+        ?.mode,
+    ).toBe("audio_speech");
+    expect(
+      routingInputOf({ name: "u-a/v", metadata: { tags: ["video"], pricing } })
+        ?.mode,
+    ).toBe("video_generation");
+    expect(
+      routingInputOf({
+        name: "u-a/unknown",
+        metadata: { tags: ["other"], pricing },
+      })?.mode,
+    ).toBeNull();
+  });
+
   it("prefers the modelFacts namespace over the legacy top-level fields", () => {
     expect(
       routingInputOf({

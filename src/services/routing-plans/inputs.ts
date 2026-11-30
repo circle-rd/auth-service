@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { GatewayModel } from "../gateway-inventory-mirror.js";
+import { modelFactsOf } from "../model-facts.js";
 import { resolvePricing, storedPricingOf } from "./pricing.js";
 import type { RoutingCandidateInput } from "./plan.js";
 
@@ -22,6 +23,7 @@ export function routingInputOf(
 ): RoutingCandidateInput | null {
   const metadata = modelMetadataSchema.parse(model.metadata);
   if (metadata.router === true) return null;
+  const facts = modelFactsOf(model.metadata);
   return {
     model: model.name,
     mode: metadata.mode ?? null,
@@ -31,8 +33,8 @@ export function routingInputOf(
         { status: "ok", inputPerToken: null, outputPerToken: null },
         null,
       ),
-    qualityTier: metadata.qualityTier ?? null,
-    speedTier: metadata.speedTier ?? null,
+    qualityTier: facts?.qualityTier ?? metadata.qualityTier ?? null,
+    speedTier: facts?.speedTier ?? metadata.speedTier ?? null,
   };
 }
 

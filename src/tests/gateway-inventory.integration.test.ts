@@ -10,6 +10,7 @@ import { linkResourceToGatewayObject } from "../services/gateway-inventory.js";
 import { listHardwareForResources } from "../services/gateway-hardware.js";
 import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.js";
 import { syncGatewayInventory } from "../services/gateway-inventory-mirror.js";
+import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
 import { getEventBus, setEventBus, MemoryEventBus, type DomainEvent } from "../services/event-bus.js";
 import { applications } from "../db/schema.js";
 import { resources } from "../db/resource-schema.js";
@@ -120,6 +121,80 @@ describe("gateway inventory sync", () => {
     expect(router?.metadata).toMatchObject({ createdBy: "bmz", router: true });
     expect(managed?.metadata).toMatchObject({ router: false });
     expect(rows.every((row) => row.isActive)).toBe(true);
+  });
+
+  it("merges model facts and preserves them across an inventory sync", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models")) return json({ data: [{ id: "u-a/x" }] });
+        if (url.endsWith("/model/info")) {
+          return json({
+            data: [
+              {
+                model_name: "u-a/x",
+                model_info: {
+                  mode: "chat",
+                  input_cost_per_token: 0.000001,
+                  output_cost_per_token: 0.000002,
+                },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    await applyGatewayModelFacts(
+      {
+        generatedAt: "2026-11-30T10:00:00.000Z",
+        facts: [
+          {
+            model: "u-a/x",
+            qualityTier: 3,
+            speedTier: "fast",
+            updatedAt: "2026-11-30T09:59:30.000Z",
+          },
+        ],
+      },
+      new Date("2026-11-30T10:00:00.000Z"),
+    );
+    await syncGatewayInventory();
+
+    const [row] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "u-a/x"));
+    expect(row?.metadata).toMatchObject({
+      mode: "chat",
+      modelFacts: {
+        qualityTier: 3,
+        speedTier: "fast",
+        updatedAt: "2026-11-30T09:59:30.000Z",
+      },
+      pricing: { free: false },
+    });
+
+    await applyGatewayModelFacts(
+      {
+        generatedAt: "2026-11-30T10:01:00.000Z",
+        facts: [
+          {
+            model: "u-a/x",
+            qualityTier: 1,
+            speedTier: "slow",
+            updatedAt: "2026-11-30T09:00:00.000Z",
+          },
+        ],
+      },
+      new Date("2026-11-30T10:01:00.000Z"),
+    );
+    const [after] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "u-a/x"));
+    expect(after?.metadata).toMatchObject({ modelFacts: { qualityTier: 3 } });
   });
 
   it("marks objects missing from the latest inventory disabled", async () => {

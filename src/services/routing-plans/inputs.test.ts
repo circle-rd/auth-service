@@ -48,6 +48,25 @@ describe("routingInputOf", () => {
     });
   });
 
+  it("prefers the modelFacts namespace over the legacy top-level fields", () => {
+    expect(
+      routingInputOf({
+        name: "u-a/model",
+        metadata: {
+          mode: "chat",
+          pricing,
+          qualityTier: 1,
+          speedTier: "slow",
+          modelFacts: {
+            qualityTier: 3,
+            speedTier: "fast",
+            updatedAt: "2026-11-30T09:59:30.000Z",
+          },
+        },
+      }),
+    ).toMatchObject({ qualityTier: 3, speedTier: "fast" });
+  });
+
   it("never makes a router itself a candidate", () => {
     expect(
       routingInputOf({

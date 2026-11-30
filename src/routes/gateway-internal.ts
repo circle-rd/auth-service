@@ -8,6 +8,8 @@ import {
 } from "../services/gateway-keys.js";
 import { listGatewayEntitlements } from "../services/gateway-inventory.js";
 import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.js";
+import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
+import { modelFactsBodySchema } from "../services/model-facts.js";
 import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
 import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
 import { signDecision } from "../services/resources/decision-token.js";
@@ -105,6 +107,20 @@ export async function gatewayInternalRoutes(
         expiresAt: expiresAt.toISOString(),
         ...entitlements,
       });
+    },
+  );
+
+  fastify.post(
+    "/model-facts",
+    { config: INTERNAL_RATE_LIMIT },
+    async (req, reply) => {
+      await requireMachineScope(
+        req.headers.authorization,
+        "gateway:model-facts:write",
+      );
+      const body = modelFactsBodySchema.parse(req.body);
+      await applyGatewayModelFacts(body, new Date());
+      await reply.status(204).send();
     },
   );
 

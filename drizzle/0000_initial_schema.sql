@@ -515,6 +515,7 @@ CREATE TABLE "organization" (
 	"slug" text NOT NULL,
 	"logo" text,
 	"team" boolean DEFAULT false NOT NULL,
+	"is_public" boolean DEFAULT false NOT NULL,
 	"created_by" text,
 	"domain" text,
 	"domain_verification_token" text,
@@ -524,7 +525,8 @@ CREATE TABLE "organization" (
 	"auto_enroll_enabled" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp NOT NULL,
 	"metadata" text,
-	CONSTRAINT "organization_slug_unique" UNIQUE("slug")
+	CONSTRAINT "organization_slug_unique" UNIQUE("slug"),
+	CONSTRAINT "organization_public_team_check" CHECK (NOT "organization"."is_public" OR "organization"."team")
 );
 --> statement-breakpoint
 CREATE TABLE "passkey" (

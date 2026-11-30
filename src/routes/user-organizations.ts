@@ -13,10 +13,13 @@ import {
 import {
   createTeam,
   issueInvitationToken,
+  joinPublicTeam,
   joinTeam,
   leaveTeam,
+  listDiscoverableTeams,
   listTeamMembers,
   revokeInvitationToken,
+  setTeamVisibility,
 } from "../services/teams.js";
 import { listUserOrganizations } from "../services/user-organizations.js";
 
@@ -33,10 +36,23 @@ const createTeamSchema = z
   .object({
     name: organizationNameSchema,
     logo: httpsLogoSchema.optional(),
+    public: z.boolean().optional(),
   })
   .strict();
 
 const joinTeamSchema = z.object({ token: z.string().min(1).max(256) }).strict();
+
+const discoverQuerySchema = z.object({
+  query: z.string().trim().max(100).optional(),
+  member: z
+    .enum(["true", "false"])
+    .transform((value) => value === "true")
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const updateTeamSchema = z.object({ public: z.boolean() }).strict();
 
 export async function userOrganizationRoutes(
   fastify: FastifyInstance,
@@ -58,6 +74,30 @@ export async function userOrganizationRoutes(
     });
   });
 
+  // GET /api/user/organizations/discover — public teams plus the caller's private teams
+  fastify.get("/discover", async (req, reply) => {
+    const userId = await requireUserOrBearer(
+      req,
+      reply,
+      ORGANIZATION_SELF_SCOPE,
+    );
+    if (!userId) return;
+
+    const query = discoverQuerySchema.safeParse(req.query);
+    if (!query.success)
+      throw ERR.ORG_003("Invalid team query", query.error.flatten());
+
+    const { query: search, member, limit, offset } = query.data;
+    await reply.send(
+      await listDiscoverableTeams(userId, {
+        ...(search === undefined || search === "" ? {} : { query: search }),
+        ...(member === undefined ? {} : { member }),
+        limit,
+        offset,
+      }),
+    );
+  });
+
   // POST /api/user/organizations — create a team owned by the caller
   fastify.post("/", async (req, reply) => {
     const userId = await requireUserOrBearer(
@@ -73,6 +113,42 @@ export async function userOrganizationRoutes(
 
     await reply.status(201).send({
       organization: await createTeam(userId, parsed.data),
+    });
+  });
+
+  // PATCH /api/user/organizations/:id — change a team's visibility (owner only)
+  fastify.patch<{ Params: { id: string } }>("/:id", async (req, reply) => {
+    const userId = await requireUserOrBearer(
+      req,
+      reply,
+      ORGANIZATION_SELF_SCOPE,
+    );
+    if (!userId) return;
+
+    const parsed = updateTeamSchema.safeParse(req.body);
+    if (!parsed.success)
+      throw ERR.ORG_003("Invalid team data", parsed.error.flatten());
+
+    await reply.send({
+      organization: await setTeamVisibility(
+        userId,
+        req.params.id,
+        parsed.data.public,
+      ),
+    });
+  });
+
+  // POST /api/user/organizations/:id/join — join a public team directly
+  fastify.post<{ Params: { id: string } }>("/:id/join", async (req, reply) => {
+    const userId = await requireUserOrBearer(
+      req,
+      reply,
+      ORGANIZATION_SELF_SCOPE,
+    );
+    if (!userId) return;
+
+    await reply.status(201).send({
+      organization: await joinPublicTeam(userId, req.params.id),
     });
   });
 

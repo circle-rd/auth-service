@@ -327,6 +327,8 @@ export interface Organization {
   autoEnrollEnabled?: boolean
   /** Created through the SDK: a team, as opposed to a company. */
   team: boolean
+  /** Public teams are discoverable and auto-joinable; companies are never public. */
+  public: boolean
   createdAt: string
   metadata: string | null
   memberCount?: number

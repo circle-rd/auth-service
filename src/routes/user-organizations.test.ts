@@ -18,6 +18,9 @@ const {
   mockRevoke,
   mockList,
   mockListMembers,
+  mockDiscover,
+  mockSetVisibility,
+  mockJoinPublic,
 } = vi.hoisted(() => ({
   mockRequireUserOrBearer: vi.fn(),
   mockCreateTeam: vi.fn(),
@@ -27,6 +30,9 @@ const {
   mockRevoke: vi.fn(),
   mockList: vi.fn(),
   mockListMembers: vi.fn(),
+  mockDiscover: vi.fn(),
+  mockSetVisibility: vi.fn(),
+  mockJoinPublic: vi.fn(),
 }));
 
 vi.mock("../middleware.js", () => ({
@@ -39,6 +45,9 @@ vi.mock("../services/teams.js", () => ({
   issueInvitationToken: mockIssue,
   revokeInvitationToken: mockRevoke,
   listTeamMembers: mockListMembers,
+  listDiscoverableTeams: mockDiscover,
+  setTeamVisibility: mockSetVisibility,
+  joinPublicTeam: mockJoinPublic,
 }));
 vi.mock("../services/user-organizations.js", () => ({
   listUserOrganizations: mockList,
@@ -133,6 +142,22 @@ describe("POST /api/user/organizations", () => {
     expect(mockCreateTeam).toHaveBeenCalledWith("user-1", {
       name: "Acme",
       logo: "https://cdn.example.com/a.png",
+    });
+  });
+
+  it("accepts a public flag at creation", async () => {
+    mockCreateTeam.mockResolvedValueOnce({ id: "team-1", public: true });
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/organizations",
+      payload: { name: "Acme", public: true },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockCreateTeam).toHaveBeenCalledWith("user-1", {
+      name: "Acme",
+      public: true,
     });
   });
 
@@ -252,5 +277,94 @@ describe("team membership and invitation token", () => {
     });
     expect(res.statusCode).toBe(204);
     expect(mockRevoke).toHaveBeenCalledWith("user-1", "team-1");
+  });
+});
+
+describe("GET /api/user/organizations/discover", () => {
+  it("forwards the search, membership filter and pagination", async () => {
+    mockDiscover.mockResolvedValueOnce({ teams: [], total: 0 });
+
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/user/organizations/discover?query=acme&member=false&limit=10&offset=20",
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ teams: [], total: 0 });
+    expect(mockDiscover).toHaveBeenCalledWith("user-1", {
+      query: "acme",
+      member: false,
+      limit: 10,
+      offset: 20,
+    });
+  });
+
+  it("applies the default page", async () => {
+    mockDiscover.mockResolvedValueOnce({ teams: [], total: 0 });
+    await app.inject({
+      method: "GET",
+      url: "/api/user/organizations/discover",
+    });
+    expect(mockDiscover).toHaveBeenCalledWith("user-1", {
+      limit: 20,
+      offset: 0,
+    });
+  });
+
+  it("refuses an out-of-range limit", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/user/organizations/discover?limit=101",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(mockDiscover).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/user/organizations/:id", () => {
+  it("changes the visibility as the caller", async () => {
+    mockSetVisibility.mockResolvedValueOnce({ id: "team-1", public: true });
+
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/api/user/organizations/team-1",
+      payload: { public: true },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      organization: { id: "team-1", public: true },
+    });
+    expect(mockSetVisibility).toHaveBeenCalledWith("user-1", "team-1", true);
+  });
+
+  it.each([{ name: "Renamed" }, { public: "true" }, {}])(
+    "refuses the body %o",
+    async (payload) => {
+      const res = await app.inject({
+        method: "PATCH",
+        url: "/api/user/organizations/team-1",
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(mockSetVisibility).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("POST /api/user/organizations/:id/join", () => {
+  it("joins a public team directly", async () => {
+    mockJoinPublic.mockResolvedValueOnce({ id: "team-1", role: "member" });
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/organizations/team-1/join",
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual({
+      organization: { id: "team-1", role: "member" },
+    });
+    expect(mockJoinPublic).toHaveBeenCalledWith("user-1", "team-1");
   });
 });

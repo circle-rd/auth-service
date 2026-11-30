@@ -51,6 +51,8 @@ const updateOrgSchema = z
     // Persisted as the presence of a verification token: false clears the
     // challenge and any existing proof.
     verifyDomain: z.boolean().optional(),
+    // Teams only: a company can never be public.
+    public: z.boolean().optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .refine((d) => Object.keys(d).length > 0, {
@@ -122,6 +124,7 @@ export async function organizationsRoutes(
           domainVerifiedAt: organization.domainVerifiedAt,
           domainLastCheckedAt: organization.domainLastCheckedAt,
           team: organization.team,
+          public: organization.isPublic,
           createdAt: organization.createdAt,
           metadata: organization.metadata,
           memberCount: count(member.id),
@@ -192,7 +195,13 @@ export async function organizationsRoutes(
         headers: fromNodeHeaders(req.headers),
       });
       if (!org) throw ERR.ORG_001();
-      await reply.send({ organization: org });
+      const { isPublic, ...organization } = org as unknown as Record<
+        string,
+        unknown
+      >;
+      await reply.send({
+        organization: { ...organization, public: isPublic === true },
+      });
     } catch (e: unknown) {
       if (e instanceof Error && e.message.includes("not found"))
         throw ERR.ORG_001();
@@ -227,6 +236,7 @@ export async function organizationsRoutes(
     const existing = await db
       .select({
         id: organization.id,
+        team: organization.team,
         domain: organization.domain,
         domainVerificationToken: organization.domainVerificationToken,
         domainVerifiedAt: organization.domainVerifiedAt,
@@ -237,6 +247,9 @@ export async function organizationsRoutes(
     if (existing.length === 0) throw ERR.ORG_001();
 
     const data = parsed.data;
+    if (data.public !== undefined && !existing[0].team) {
+      throw ERR.ORG_012("Only a team can be public");
+    }
     if (data.slug) {
       const conflict = await db
         .select({ id: organization.id })
@@ -269,6 +282,7 @@ export async function organizationsRoutes(
       updates.metadata = JSON.stringify(data.metadata);
     if (data.autoEnrollEnabled !== undefined)
       updates.autoEnrollEnabled = data.autoEnrollEnabled;
+    if (data.public !== undefined) updates.isPublic = data.public;
 
     let verification: {
       recordName: string;
@@ -312,9 +326,11 @@ export async function organizationsRoutes(
 
     publishEvent("organization.changed", [ADMIN_ROOM, orgRoom(id)]);
 
+    const { isPublic, ...organizationFields } = updated;
     await reply.send({
       organization: {
-        ...updated,
+        ...organizationFields,
+        public: isPublic,
         metadata:
           updated.metadata && typeof updated.metadata === "string"
             ? JSON.parse(updated.metadata)

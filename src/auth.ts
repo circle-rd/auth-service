@@ -970,6 +970,14 @@ export const auth = betterAuth({
               required: false,
               input: false,
             },
+            // Public teams are discoverable and auto-joinable. Written only by
+            // the controlled team routes and the admin organization update.
+            isPublic: {
+              type: "boolean",
+              defaultValue: false,
+              required: false,
+              input: false,
+            },
           },
         },
       },

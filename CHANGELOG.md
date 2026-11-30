@@ -115,6 +115,15 @@ All notable changes to auth-service are documented in this file. The format foll
 - A user token of any application lists, shares (`POST /api/user/resource-shares`) and
   deletes the user's own relay models, which live in the `catalogue` application. Every
   other route stays confined to the application of the token.
+- Public teams: `organization.is_public` (default `false`, never set on a company). The new
+  `GET /api/user/organizations/discover` lists public teams plus the caller's private teams
+  with a safe projection and pagination; `PATCH /api/user/organizations/:id` changes the
+  visibility (owner only) and `POST /api/user/organizations/:id/join` joins a public team
+  directly. Team creation accepts `public`, and admin listing/updates carry `public`.
+  `ORG_012` refuses a public company and `ORG_015` refuses joining a non-public team;
+  `ORG_016` refuses a visibility change from a non-owner. Discovery accepts a `member`
+  filter (`true`/`false`) so a client can page only public teams it has not joined. The
+  organization selection used by login still ignores every team.
 
 ### Fixed
 

@@ -8,6 +8,7 @@ import {
   jsonb,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
 
 export const user = pgTable(
@@ -145,6 +146,9 @@ export const organization = pgTable(
     // Teams are created by users through the SDK and never carry a domain. Set
     // once at creation; administrators cannot change it.
     team: boolean("team").default(false).notNull(),
+    // Public teams are discoverable and auto-joinable. Companies can never be
+    // public; the table check below keeps that invariant at rest.
+    isPublic: boolean("is_public").default(false).notNull(),
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -169,6 +173,10 @@ export const organization = pgTable(
         sql`${table.domain} is not null and ${table.domainVerifiedAt} is not null`,
       ),
     index("organization_createdBy_idx").on(table.createdBy),
+    check(
+      "organization_public_team_check",
+      sql`NOT ${table.isPublic} OR ${table.team}`,
+    ),
   ],
 );
 

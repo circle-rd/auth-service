@@ -23,6 +23,8 @@ import { isUniqueViolation } from "../db/pg-errors.js";
 import { teamInvitationTokens } from "../db/schema.js";
 import { ERR } from "../errors.js";
 import { ADMIN_ROOM, orgRoom, publishEvent, userRoom } from "./event-bus.js";
+import { deleteGrantsNamingSubject } from "./resources/resource-deletion.js";
+import { ADMIN_ROLES, hasAnyRole } from "./roles.js";
 
 const INVITATION_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INVITATION_TOKEN_BYTES = 32;
@@ -405,6 +407,54 @@ export async function leaveTeam(
     orgRoom(organizationId),
     userRoom(userId),
   ]);
+}
+
+/**
+ * Deletes a team, its memberships and every grant naming it as the subject.
+ * Platform administrators and superadmins may delete any team; every other
+ * caller must own it. Companies stay on the admin surface.
+ */
+export async function deleteTeam(
+  userId: string,
+  organizationId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [team] = await tx
+      .select({ team: organization.team })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("update");
+    if (!team) throw ERR.ORG_001();
+    if (!team.team) throw ERR.ORG_012();
+
+    const [caller] = await tx
+      .select({ role: userTable.role })
+      .from(userTable)
+      .where(eq(userTable.id, userId))
+      .limit(1);
+    // Platform roles only: an application-scoped admin is not enough here.
+    if (!hasAnyRole(caller?.role, ADMIN_ROLES)) {
+      const [membership] = await tx
+        .select({ role: member.role })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, organizationId),
+            eq(member.userId, userId),
+          ),
+        )
+        .limit(1);
+      if (membership?.role !== "owner") throw ERR.ORG_017();
+    }
+
+    await tx.delete(organization).where(eq(organization.id, organizationId));
+    await deleteGrantsNamingSubject("organization", organizationId, tx);
+    await tx
+      .update(sessionTable)
+      .set({ activeOrganizationId: null })
+      .where(eq(sessionTable.activeOrganizationId, organizationId));
+  });
+  publishEvent("organization.changed", [ADMIN_ROOM, orgRoom(organizationId)]);
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 } from "../services/organization-fields.js";
 import {
   createTeam,
+  deleteTeam,
   issueInvitationToken,
   joinPublicTeam,
   joinTeam,
@@ -186,6 +187,19 @@ export async function userOrganizationRoutes(
       });
     },
   );
+
+  // DELETE /api/user/organizations/:id — delete a team (platform admin or owner)
+  fastify.delete<{ Params: { id: string } }>("/:id", async (req, reply) => {
+    const userId = await requireUserOrBearer(
+      req,
+      reply,
+      ORGANIZATION_SELF_SCOPE,
+    );
+    if (!userId) return;
+
+    await deleteTeam(userId, req.params.id);
+    await reply.status(204).send();
+  });
 
   // POST /api/user/organizations/:id/leave — leave a team
   fastify.post<{ Params: { id: string } }>("/:id/leave", async (req, reply) => {

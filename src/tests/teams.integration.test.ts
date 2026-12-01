@@ -30,6 +30,7 @@ interface Actor {
 }
 
 let superadmin: Actor;
+let admin: Actor;
 let alice: Actor;
 let bob: Actor;
 let carol: Actor;
@@ -67,7 +68,7 @@ async function api<T = unknown>(
 
 async function signInAs(
   email: string,
-  role: "user" | "superadmin",
+  role: "user" | "admin" | "superadmin",
 ): Promise<Actor> {
   const { cookie } = await signUpAndSignIn(handle, {
     email,
@@ -272,6 +273,7 @@ beforeAll(async () => {
   // Alice creates many teams across the file; the quota is exercised on its own user.
   (config.teams as { maxPerUser: number }).maxPerUser = 1000;
   superadmin = await signInAs("root@example.com", "superadmin");
+  admin = await signInAs("admin@example.com", "admin");
   alice = await signInAs("alice@example.com", "user");
   bob = await signInAs("bob@example.com", "user");
   carol = await signInAs("carol@example.com", "user");
@@ -595,6 +597,79 @@ describe("leave", () => {
     });
     expect(stranger.status).toBe(404);
     expect(stranger.body).toMatchObject({ error: { code: "ORG_004" } });
+  });
+});
+
+describe("team deletion", () => {
+  it("lets the owner delete a team and clears active organization sessions", async () => {
+    const team = await createTeam(alice, "Owner Delete Team");
+    await db
+      .update(sessionTable)
+      .set({ activeOrganizationId: team.id })
+      .where(eq(sessionTable.userId, alice.id));
+
+    const res = await api("DELETE", `/api/user/organizations/${team.id}`, {
+      cookie: alice.cookie,
+    });
+    expect(res.status).toBe(204);
+
+    const remaining = await listMine(alice);
+    expect(remaining.map((row) => row.id)).not.toContain(team.id);
+    const sessions = await db
+      .select({ active: sessionTable.activeOrganizationId })
+      .from(sessionTable)
+      .where(eq(sessionTable.userId, alice.id));
+    expect(sessions.every((row) => row.active === null)).toBe(true);
+  });
+
+  it("refuses a member with ORG_017 and an unknown team with ORG_001", async () => {
+    const team = await createTeam(alice, "Protected Delete Team");
+    expect((await join(bob, await issueToken(alice, team.id))).status).toBe(
+      201,
+    );
+
+    const member = await api("DELETE", `/api/user/organizations/${team.id}`, {
+      cookie: bob.cookie,
+    });
+    expect(member.status).toBe(403);
+    expect(member.body).toMatchObject({ error: { code: "ORG_017" } });
+
+    const unknown = await api(
+      "DELETE",
+      "/api/user/organizations/missing-team",
+      { cookie: alice.cookie },
+    );
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ error: { code: "ORG_001" } });
+  });
+
+  it("lets a platform admin and a superadmin delete a team they do not own", async () => {
+    const byAdmin = await createTeam(alice, "Admin Delete Team");
+    const deletedByAdmin = await api(
+      "DELETE",
+      `/api/user/organizations/${byAdmin.id}`,
+      { cookie: admin.cookie },
+    );
+    expect(deletedByAdmin.status).toBe(204);
+
+    const bySuperadmin = await createTeam(alice, "Superadmin Delete Team");
+    const deletedBySuperadmin = await api(
+      "DELETE",
+      `/api/user/organizations/${bySuperadmin.id}`,
+      { cookie: superadmin.cookie },
+    );
+    expect(deletedBySuperadmin.status).toBe(204);
+  });
+
+  it("refuses a company with ORG_012 even for a platform administrator", async () => {
+    const companyId = await createCompany(alice.id, "Delete Company");
+    const res = await api(
+      "DELETE",
+      `/api/user/organizations/${companyId}`,
+      { cookie: superadmin.cookie },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: { code: "ORG_012" } });
   });
 });
 

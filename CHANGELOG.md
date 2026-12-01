@@ -41,6 +41,9 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- Team deletion. `DELETE /api/user/organizations/:id` deletes a team and every grant naming
+  it. Allowed for a platform admin, a superadmin or the team owner; companies stay on the admin
+  surface. Active organization sessions are cleared.
 - Saved payment card. `GET /api/user/billing/payment-method` returns the single card on file
   (brand, last four digits, expiry) and `POST /api/user/billing/payment-method/checkout`
   validates a new one through a Stripe setup-mode Checkout, without charge. The Profile credit

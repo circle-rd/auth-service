@@ -172,6 +172,9 @@ export const ERR = {
     new ApiError(403, "ORG_015", msg),
   ORG_016: (msg = "Only a team owner can change its visibility") =>
     new ApiError(403, "ORG_016", msg),
+  ORG_017: (
+    msg = "Only a platform administrator or the team owner can delete this team",
+  ) => new ApiError(403, "ORG_017", msg),
   // ── RES ───────────────────────────────────────────────────────────────────
   RES_001: (msg = "Invalid resource data", details?: unknown) =>
     new ApiError(400, "RES_001", msg, details),

@@ -26,6 +26,7 @@ import ChangePasswordModal from '@/components/profile/ChangePasswordModal.vue';
 import PasskeySettings from '@/components/profile/PasskeySettings.vue';
 import AvatarModal from '@/components/profile/AvatarModal.vue';
 import WalletPanel from '@/components/profile/WalletPanel.vue';
+import DeleteAccountPanel from '@/components/profile/DeleteAccountPanel.vue';
 import ActiveSessionsPanel from '@/components/profile/ActiveSessionsPanel.vue';
 import ApplicationsAccessPanel from '@/components/profile/ApplicationsAccessPanel.vue';
 import BillingUsagePanel from '@/components/profile/BillingUsagePanel.vue';
@@ -49,7 +50,7 @@ const { sshSharing } = useAppBranding();
 
 // The tab is the URL fragment (`/profile#credit`), so a tab can be bookmarked or linked.
 function initialTab(): ProfileTabKey {
-  if (route.query.topup !== undefined) return 'credit';
+  if (route.query.topup !== undefined || route.query.card !== undefined) return 'credit';
   const fragment = route.hash.replace(/^#/, '');
   return PROFILE_TABS.find((tab) => tab === fragment) ?? 'account';
 }
@@ -725,6 +726,8 @@ async function handleChangePlan() {
         </div>
       </form>
     </div>
+
+    <DeleteAccountPanel v-if="activeTab === 'account'" class="mt-5" />
 
     <!-- Security tab -->
     <div v-if="activeTab === 'security'" class="space-y-5">

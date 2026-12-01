@@ -47,6 +47,12 @@ export const ERR = {
     msg = "Verify your email address before accepting this invitation",
   ) => new ApiError(403, "AUTH_015", msg),
   AUTH_016: (msg = "Session not found") => new ApiError(404, "AUTH_016", msg),
+  AUTH_017: (msg = "Password confirmation failed") =>
+    new ApiError(403, "AUTH_017", msg),
+  AUTH_018: (msg = "Second-factor confirmation failed") =>
+    new ApiError(403, "AUTH_018", msg),
+  AUTH_019: (msg = "A recent sign-in is required for this action") =>
+    new ApiError(403, "AUTH_019", msg),
 
   // ── APP ───────────────────────────────────────────────────────────────────
   APP_001: (msg = "Invalid application data", details?: unknown) =>

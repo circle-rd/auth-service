@@ -46,6 +46,7 @@ export async function cleanDb(): Promise<void> {
       billing_usage_periods,
       stripe_invoices,
       billing_customers,
+      billing_payment_methods,
       wallet_account_events,
       wallet_transactions,
       wallet_accounts,

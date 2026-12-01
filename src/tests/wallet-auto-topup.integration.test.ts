@@ -43,6 +43,10 @@ const { stripeHolder, previousWebhookSecret, mocks } = vi.hoisted(() => {
     invoicesDel: vi.fn(),
     invoiceItemsCreate: vi.fn(),
     invoicePaymentsList: vi.fn(),
+    customersUpdate: vi.fn(),
+    paymentMethodsRetrieve: vi.fn(),
+    paymentMethodsList: vi.fn(),
+    paymentMethodsDetach: vi.fn(),
   };
   return {
     mocks,
@@ -53,6 +57,12 @@ const { stripeHolder, previousWebhookSecret, mocks } = vi.hoisted(() => {
         customers: {
           create: mocks.customersCreate,
           retrieve: mocks.customersRetrieve,
+          update: mocks.customersUpdate,
+        },
+        paymentMethods: {
+          retrieve: mocks.paymentMethodsRetrieve,
+          list: mocks.paymentMethodsList,
+          detach: mocks.paymentMethodsDetach,
         },
         checkout: { sessions: { create: mocks.sessionsCreate } },
         setupIntents: { retrieve: mocks.setupIntentsRetrieve },
@@ -356,9 +366,16 @@ describe("GET/PUT /api/user/wallet/auto-topup", () => {
       status: "succeeded",
       payment_method: "pm_new",
     });
+    mocks.paymentMethodsRetrieve.mockResolvedValue({
+      id: "pm_new",
+      type: "card",
+      card: { brand: "visa", last4: "4242", exp_month: 1, exp_year: 2031 },
+    });
+    mocks.paymentMethodsList.mockResolvedValue({ data: [] });
     await webhook("checkout.session.completed", {
       id: "cs_1",
       mode: "setup",
+      customer: "cus_1",
       setup_intent: "seti_1",
       metadata: {
         purpose: "wallet_auto_topup_setup",

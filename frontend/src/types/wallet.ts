@@ -185,3 +185,16 @@ export interface PricingResponse {
   current: PricingSettings | null
   history: PricingChange[]
 }
+
+/** The single card saved with Stripe: display data only, never the full number. */
+export interface SavedCard {
+  brand: string
+  last4: string
+  expMonth: number
+  expYear: number
+}
+
+export interface SavedCardState {
+  available: boolean
+  card: SavedCard | null
+}

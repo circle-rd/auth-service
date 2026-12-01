@@ -75,6 +75,21 @@ CREATE TABLE "billing_customers" (
 	CONSTRAINT "billing_customers_owner_type_check" CHECK ("billing_customers"."owner_type" IN ('user', 'org'))
 );
 --> statement-breakpoint
+CREATE TABLE "billing_payment_methods" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_id" text NOT NULL,
+	"stripe_payment_method_id" text NOT NULL,
+	"brand" text NOT NULL,
+	"last4" text NOT NULL,
+	"exp_month" integer NOT NULL,
+	"exp_year" integer NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "billing_payment_methods_owner_type_check" CHECK ("billing_payment_methods"."owner_type" IN ('user', 'org')),
+	CONSTRAINT "billing_payment_methods_last4_check" CHECK ("billing_payment_methods"."last4" ~ '^[0-9]{4}$')
+);
+--> statement-breakpoint
 CREATE TABLE "billing_usage_events" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"application_id" uuid NOT NULL,
@@ -964,6 +979,8 @@ CREATE UNIQUE INDEX "applications_slug_idx" ON "applications" USING btree ("slug
 CREATE INDEX "applications_created_by_idx" ON "applications" USING btree ("created_by");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_customers_owner_idx" ON "billing_customers" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_customers_stripe_idx" ON "billing_customers" USING btree ("stripe_customer_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_payment_methods_owner_idx" ON "billing_payment_methods" USING btree ("owner_type","owner_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_payment_methods_stripe_idx" ON "billing_payment_methods" USING btree ("stripe_payment_method_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_usage_events_idem_idx" ON "billing_usage_events" USING btree ("application_id","idempotency_key");--> statement-breakpoint
 CREATE INDEX "billing_usage_events_pending_idx" ON "billing_usage_events" USING btree ("stripe_meter_event_identifier");--> statement-breakpoint
 CREATE INDEX "consumption_entries_user_app_key_idx" ON "consumption_entries" USING btree ("user_id","application_id","key");--> statement-breakpoint

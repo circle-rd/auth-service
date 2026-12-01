@@ -570,6 +570,44 @@ export const billingCustomers = pgTable(
   ],
 );
 
+// ── Billing payment methods (read cache) ─────────────────────────────────────
+// The single card an owner has saved with Stripe, kept as display data only
+// (brand, last four digits, expiry). Stripe holds the card itself; the owner is
+// polymorphic and carries no FK, like `billing_customers`.
+export const billingPaymentMethods = pgTable(
+  "billing_payment_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerType: text("owner_type").notNull(),
+    ownerId: text("owner_id").notNull(),
+    stripePaymentMethodId: text("stripe_payment_method_id").notNull(),
+    brand: text("brand").notNull(),
+    last4: text("last4").notNull(),
+    expMonth: integer("exp_month").notNull(),
+    expYear: integer("exp_year").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("billing_payment_methods_owner_idx").on(t.ownerType, t.ownerId),
+    uniqueIndex("billing_payment_methods_stripe_idx").on(
+      t.stripePaymentMethodId,
+    ),
+    check(
+      "billing_payment_methods_owner_type_check",
+      sql`${t.ownerType} IN ('user', 'org')`,
+    ),
+    check(
+      "billing_payment_methods_last4_check",
+      sql`${t.last4} ~ '^[0-9]{4}$'`,
+    ),
+  ],
+);
+
 // ── Billing usage (metered features) ─────────────────────────────────────────
 // Raw metered reports (append-only, idempotent per application) and the
 // per-period aggregate that enforces the hard cap. The aggregate is

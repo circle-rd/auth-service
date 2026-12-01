@@ -5,6 +5,7 @@ import type {
   AutoTopupUpdate,
   PricingChange,
   PricingResponse,
+  SavedCardState,
   TopupOptions,
   UserSpendStats,
   WalletAccount,
@@ -216,4 +217,16 @@ export async function updatePricing(body: {
     method: 'PUT',
     body: JSON.stringify(body),
   });
+}
+
+// ── The saved card (validated with Stripe, never charged) ─────────────────────
+
+export async function getSavedCard(): Promise<SavedCardState> {
+  if (USE_MOCK) return { available: true, card: null };
+  return apiFetch<SavedCardState>('/user/billing/payment-method');
+}
+
+export async function createCardValidation(): Promise<{ url: string }> {
+  if (USE_MOCK) return { url: '/profile?card=success' };
+  return apiFetch<{ url: string }>('/user/billing/payment-method/checkout', { method: 'POST' });
 }

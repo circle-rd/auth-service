@@ -41,6 +41,16 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- Saved payment card. `GET /api/user/billing/payment-method` returns the single card on file
+  (brand, last four digits, expiry) and `POST /api/user/billing/payment-method/checkout`
+  validates a new one through a Stripe setup-mode Checkout, without charge. The Profile credit
+  tab shows the card. Stripe must send `payment_method.detached` to the webhook endpoint.
+- Account deletion. `POST /api/user/account/delete` deletes the caller's account after
+  re-authentication (password, and a TOTP code when two-factor is enabled). Personal data,
+  sessions, applications, resources and sole-owned organizations are deleted; invoices, wallet
+  transactions and usage records are kept under an anonymous tombstone for accounting. The Profile
+  account tab exposes the action. The database baseline `drizzle/0000_initial_schema.sql` is
+  regenerated (`billing_payment_methods`).
 - Platform role `developer`, between `admin` and `user`. It grants no administration
   permission; admins assign it through `PATCH /api/admin/users/:id`.
 - Application demo mode: `applications.demo_mode` (default `true`, existing applications

@@ -6,6 +6,8 @@ import { walletAutoTopups } from "../../db/schema.js";
 import { config } from "../../config.js";
 import { logger } from "../../logger.js";
 import { stripe } from "../stripe.js";
+import { stripeIdOf } from "../stripe-ids.js";
+import { saveCustomerCard } from "../billing/payment-methods.js";
 import { getOrCreateWalletAccount } from "./accounts.js";
 import {
   AUTO_TOPUP_SETUP_PURPOSE,
@@ -28,12 +30,6 @@ const invoiceMetadataSchema = z.object({
   creditMicro: z.string().regex(/^[1-9][0-9]{0,18}$/),
 });
 
-function idOf(
-  ref: string | { id: string } | null | undefined,
-): string | undefined {
-  return typeof ref === "string" ? ref : ref?.id;
-}
-
 /** A Checkout in setup mode saved a card: finish turning the option on. */
 async function completeSetup(
   session: Stripe.Checkout.Session,
@@ -42,11 +38,13 @@ async function completeSetup(
   if (!stripe) return true;
 
   const meta = setupMetadataSchema.parse(session.metadata);
-  const setupIntentId = idOf(session.setup_intent);
+  const customerId = stripeIdOf(session.customer);
+  if (!customerId) throw new Error("Auto top-up setup has no customer");
+  const setupIntentId = stripeIdOf(session.setup_intent);
   const setupIntent = setupIntentId
     ? await stripe.setupIntents.retrieve(setupIntentId)
     : null;
-  const paymentMethodId = idOf(setupIntent?.payment_method);
+  const paymentMethodId = stripeIdOf(setupIntent?.payment_method);
   if (setupIntent?.status !== "succeeded" || !paymentMethodId) return true;
 
   // The bounds may have been tightened since the session was opened.
@@ -61,6 +59,7 @@ async function completeSetup(
     return true;
   }
 
+  await saveCustomerCard(customerId, paymentMethodId);
   const account = await getOrCreateWalletAccount("user", meta.userId);
   await activateAutoTopup({
     accountId: account.id,
@@ -78,7 +77,7 @@ async function paymentIntentOfInvoice(invoiceId: string): Promise<string> {
     limit: 1,
   });
   const intent = payments.data[0]?.payment.payment_intent;
-  const id = idOf(intent);
+  const id = stripeIdOf(intent);
   if (!id) throw new Error(`Invoice ${invoiceId} has no payment intent`);
   return id;
 }

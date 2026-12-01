@@ -25,6 +25,8 @@ import { appResourceRoutes } from "./routes/app-resources.js";
 import { sshResourceRoutes } from "./routes/ssh.js";
 import { gatewaySshRoutes } from "./routes/gateway-ssh.js";
 import { walletRoutes } from "./routes/wallet.js";
+import { userPaymentMethodRoutes } from "./routes/user-payment-methods.js";
+import { userAccountRoutes } from "./routes/user-account.js";
 import { walletInternalRoutes } from "./routes/wallet-internal.js";
 import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
 import { landingInternalRoutes } from "./routes/internal-landing.js";
@@ -197,6 +199,10 @@ export async function buildServer(
     }
   }
   await fastify.register(walletRoutes, { prefix: "/api/user/wallet" });
+  await fastify.register(userPaymentMethodRoutes, {
+    prefix: "/api/user/billing/payment-method",
+  });
+  await fastify.register(userAccountRoutes, { prefix: "/api/user/account" });
   await fastify.register(walletInternalRoutes, {
     prefix: "/api/internal/wallet",
   });

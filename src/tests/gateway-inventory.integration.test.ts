@@ -69,6 +69,7 @@ describe("gateway inventory sync", () => {
                   created_by: "bmz",
                   client_id: "bmz",
                   tags: ["text", "tools"],
+                  max_input_tokens: 262144,
                   supports_function_calling: true,
                 },
               },
@@ -113,10 +114,12 @@ describe("gateway inventory sync", () => {
       createdBy: "bmz",
       clientId: "bmz",
       tags: ["text", "tools"],
+      contextLength: 262144,
       supports: { functionCalling: true },
     });
     const native = rows.find((row) => row.objectName === "claude-x");
     expect(native?.metadata).toMatchObject({ createdBy: "alice" });
+    expect(native?.metadata).not.toHaveProperty("contextLength");
     const router = rows.find((row) => row.objectName === "smart-router");
     expect(router?.metadata).toMatchObject({ createdBy: "bmz", router: true });
     expect(managed?.metadata).toMatchObject({ router: false });
@@ -291,6 +294,37 @@ describe("gateway inventory sync", () => {
       source: "default-free",
       stale: true,
     });
+  });
+
+  it("preserves a known context length while /model/info is unavailable", async () => {
+    let detailsFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models")) return json({ data: [{ id: "long-x" }] });
+        if (url.endsWith("/model/info")) {
+          if (detailsFail) return new Response("boom", { status: 500 });
+          return json({
+            data: [
+              {
+                model_name: "long-x",
+                model_info: { max_input_tokens: 262144 },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    detailsFail = true;
+    await syncGatewayInventory();
+
+    const [row] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "long-x"));
+    expect(row?.metadata).toMatchObject({ contextLength: 262144 });
   });
 
   it("reports a change only when the active models moved", async () => {

@@ -83,6 +83,7 @@ export interface ModelCandidate {
   clientId: string | null;
   tags: string[];
   mode: string | null;
+  contextLength: number | null;
   supports: {
     functionCalling: boolean;
     vision: boolean;

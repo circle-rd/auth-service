@@ -72,6 +72,7 @@ const modelDetailsSchema = z.object({
             reverse_name: z.string().nullish(),
             tags: z.array(z.string()).optional(),
             mode: z.string().nullish(),
+            max_input_tokens: z.number().int().positive().nullish(),
             input_cost_per_token: z.number().nonnegative().nullish(),
             output_cost_per_token: z.number().nonnegative().nullish(),
             supports_function_calling: z.boolean().nullish(),
@@ -98,6 +99,7 @@ interface ModelDetails {
   tags: Set<string>;
   hardware: GatewayHardware[];
   mode: string | null;
+  contextLength: number | null;
   inputPerToken: number | null;
   outputPerToken: number | null;
   supports: {
@@ -124,6 +126,7 @@ function mergeModelDetails(
   target.clientId ??= info.client_id ?? undefined;
   target.reverseName ??= info.reverse_name ?? undefined;
   target.mode ??= info.mode ?? null;
+  target.contextLength ??= info.max_input_tokens ?? null;
   for (const tag of info.tags ?? []) target.tags.add(tag);
   for (const entry of parseGatewayHardware(info.hardware, modelName)) {
     const key = JSON.stringify(entry);
@@ -159,6 +162,7 @@ async function fetchModelDetails(): Promise<ModelDetailsRead> {
         tags: new Set<string>(),
         hardware: [],
         mode: null,
+        contextLength: null,
         inputPerToken: null,
         outputPerToken: null,
         supports: {
@@ -246,6 +250,7 @@ function activeMcpServer(server: z.infer<typeof mcpServerSchema>): boolean {
 async function fetchInventory(
   previousPricing: ReadonlyMap<string, EffectivePricing>,
   previousFacts: ReadonlyMap<string, StoredModelFacts>,
+  previousContext: ReadonlyMap<string, number>,
 ): Promise<InventoryRow[]> {
   const [modelsRaw, agentsRaw, mcpRaw, detailsRead] = await Promise.all([
     gatewayGet("/v1/models"),
@@ -266,6 +271,8 @@ async function fetchInventory(
       priceReadOf(detailsRead.status, detail ?? null),
       previousPricing.get(model.id) ?? null,
     );
+    const contextLength =
+      detail?.contextLength ?? previousContext.get(model.id) ?? null;
     rows.set(`model:${model.id}`, {
       kind: "model",
       litellmId: model.id,
@@ -295,6 +302,7 @@ async function fetchInventory(
             }
           : {}),
         pricing,
+        ...(contextLength !== null ? { contextLength } : {}),
         ...(previousFacts.has(model.id)
           ? { modelFacts: previousFacts.get(model.id) }
           : {}),
@@ -354,7 +362,11 @@ export async function syncGatewayInventory(): Promise<{
   if (!config.litellm.url) return { count: 0, changed: false };
   const syncStartedAt = new Date();
   const previous = await mirroredState();
-  const rows = await fetchInventory(previous.pricing, previous.facts);
+  const rows = await fetchInventory(
+    previous.pricing,
+    previous.facts,
+    previous.contextLengths,
+  );
   const before = await modelFingerprint();
   await db.transaction(async (tx) => {
     // Retire every mirrored row first so a provider id change cannot collide
@@ -409,6 +421,7 @@ export async function syncGatewayInventory(): Promise<{
 async function mirroredState(): Promise<{
   pricing: Map<string, EffectivePricing>;
   facts: Map<string, StoredModelFacts>;
+  contextLengths: Map<string, number>;
 }> {
   const rows = await db
     .select({
@@ -419,13 +432,22 @@ async function mirroredState(): Promise<{
     .where(eq(gatewayObjects.kind, "model"));
   const pricing = new Map<string, EffectivePricing>();
   const facts = new Map<string, StoredModelFacts>();
+  const contextLengths = new Map<string, number>();
   for (const row of rows) {
     const stored = storedPricingOf(row.metadata);
     if (stored) pricing.set(row.litellmId, stored);
     const storedFacts = modelFactsOf(row.metadata);
     if (storedFacts) facts.set(row.litellmId, storedFacts);
+    const storedContext = row.metadata.contextLength;
+    if (
+      typeof storedContext === "number" &&
+      Number.isInteger(storedContext) &&
+      storedContext > 0
+    ) {
+      contextLengths.set(row.litellmId, storedContext);
+    }
   }
-  return { pricing, facts };
+  return { pricing, facts, contextLengths };
 }
 
 async function modelFingerprint(): Promise<string> {

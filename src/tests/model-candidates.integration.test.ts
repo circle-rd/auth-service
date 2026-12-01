@@ -53,6 +53,7 @@ beforeEach(async () => {
     createdBy: "u-bmz",
     clientId: "u-bmz",
     tags: ["text", "tools"],
+    contextLength: 262144,
     supports: { functionCalling: true },
   });
   await seedModel("owned-native", { createdBy: "bmz" });
@@ -80,6 +81,7 @@ describe("model candidates", () => {
       createdBy: "u-bmz",
       clientId: "u-bmz",
       tags: ["text", "tools"],
+      contextLength: 262144,
       supports: { functionCalling: true },
     });
 

@@ -46,6 +46,7 @@ export interface ModelCandidate {
   clientId: string | null;
   tags: string[];
   mode: string | null;
+  contextLength: number | null;
   supports: ModelSupports;
 }
 
@@ -62,6 +63,16 @@ function stringList(metadata: Record<string, unknown>, key: string): string[] {
   return Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
+}
+
+function positiveInteger(
+  metadata: Record<string, unknown>,
+  key: string,
+): number | null {
+  const value = metadata[key];
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : null;
 }
 
 function supportsOf(metadata: Record<string, unknown>): ModelSupports {
@@ -170,6 +181,7 @@ function candidateOf(
     clientId: textField(model.metadata, "clientId"),
     tags: stringList(model.metadata, "tags").sort(),
     mode: textField(model.metadata, "mode"),
+    contextLength: positiveInteger(model.metadata, "contextLength"),
     supports: supportsOf(model.metadata),
   };
 }

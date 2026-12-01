@@ -45,6 +45,15 @@ interface OrganizationRow {
   slug: string;
 }
 
+// Every call gets its own source address: the credential and team-write
+// endpoints are rate-limited per client address and these requests are test
+// fixtures, not one client sharing a bucket.
+let nextAddress = 1;
+function freshAddress(): string {
+  nextAddress += 1;
+  return `10.21.0.${nextAddress}`;
+}
+
 async function api<T = unknown>(
   method: "GET" | "POST" | "PATCH" | "DELETE",
   url: string,
@@ -59,6 +68,7 @@ async function api<T = unknown>(
     url,
     headers,
     payload: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    remoteAddress: freshAddress(),
   });
   return {
     status: res.statusCode,
@@ -74,6 +84,7 @@ async function signInAs(
     email,
     password: "Password123!",
     name: email,
+    remoteAddress: freshAddress(),
   });
   if (role !== "user") {
     await db.update(userTable).set({ role }).where(eq(userTable.email, email));

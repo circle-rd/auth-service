@@ -8,6 +8,7 @@ import {
   jsonb,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
 
 export const user = pgTable(
@@ -41,6 +42,11 @@ export const user = pgTable(
     ageVerified: boolean("age_verified").default(false).notNull(),
     ageVerifiedAt: timestamp("age_verified_at"),
     ageVerificationMethod: text("age_verification_method"),
+    // Card verification is reported by the onboarding backend after its Stripe
+    // SetupIntent succeeds; it also grants the `developer` role.
+    cardVerified: boolean("card_verified").default(false).notNull(),
+    cardVerifiedAt: timestamp("card_verified_at"),
+    cardVerificationMethod: text("card_verification_method"),
     // Internal marker: only accounts created through self-service sign-up are
     // eligible for email-domain auto-enrollment. Admin-created accounts,
     // imports and invitation-backed registrations stay out of it.
@@ -140,6 +146,9 @@ export const organization = pgTable(
     // Teams are created by users through the SDK and never carry a domain. Set
     // once at creation; administrators cannot change it.
     team: boolean("team").default(false).notNull(),
+    // Public teams are discoverable and auto-joinable. Companies can never be
+    // public; the table check below keeps that invariant at rest.
+    isPublic: boolean("is_public").default(false).notNull(),
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -164,6 +173,10 @@ export const organization = pgTable(
         sql`${table.domain} is not null and ${table.domainVerifiedAt} is not null`,
       ),
     index("organization_createdBy_idx").on(table.createdBy),
+    check(
+      "organization_public_team_check",
+      sql`NOT ${table.isPublic} OR ${table.team}`,
+    ),
   ],
 );
 

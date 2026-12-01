@@ -39,6 +39,8 @@ export interface CreateApplicationBody {
   resourceSharingEnabled?: boolean
   /** Lets the application's users create and join teams through the SDK. */
   teamsEnabled?: boolean
+  /** Receives a read grant on every relay model when it is declared. */
+  autoShareRelayModels?: boolean
   /** Signed callback for resource-sharing events. */
   resourceWebhookUrl?: string | null
   allowedScopes?: string[]
@@ -87,12 +89,14 @@ export async function createApplication(body: CreateApplicationBody): Promise<Ap
       billingMode: body.billingMode ?? 'none',
       resourceSharingEnabled: body.resourceSharingEnabled ?? false,
       teamsEnabled: body.teamsEnabled ?? false,
+      autoShareRelayModels: body.autoShareRelayModels ?? false,
       resourceWebhookUrl: body.resourceWebhookUrl ?? null,
       resourceWebhookSecret: body.resourceWebhookUrl ? 'whsec_mock_' + Math.random().toString(36).slice(2, 18) : null,
       allowedScopes: body.allowedScopes ?? ['openid'],
       redirectUris: body.redirectUris ?? [],
       isPublic: body.isPublic ?? false,
       isSystem: false,
+      demoMode: true,
       url: body.url ?? null,
       allowedResources: body.allowedResources ?? [],
       icon: body.icon ?? null,
@@ -115,7 +119,10 @@ export async function createApplication(body: CreateApplicationBody): Promise<Ap
   return apiFetch<ApplicationCreateResponse>('/admin/applications', { method: 'POST', body: JSON.stringify(body) });
 }
 
-export async function updateApplication(id: string, body: Partial<CreateApplicationBody>): Promise<{ application: Application }> {
+/** Demo to production switch is the only field an administrator may change outside the form. */
+export type UpdateApplicationBody = Partial<CreateApplicationBody> & { demoMode?: boolean }
+
+export async function updateApplication(id: string, body: UpdateApplicationBody): Promise<{ application: Application }> {
   if (USE_MOCK) {
     const idx = MOCK_APPLICATIONS.findIndex(a => a.id === id);
     if (idx >= 0) Object.assign(MOCK_APPLICATIONS[idx], body, { updatedAt: new Date().toISOString() });

@@ -1,3 +1,10 @@
+/**
+ * Machine scopes consumed by a service outside auth-service. They are not
+ * auth-service routes, so a compat profile must still be able to default their
+ * audience to the calling application's protected resource.
+ */
+export const EXTERNAL_MACHINE_SCOPES = ["tenants:provision"] as const;
+
 export const MACHINE_SCOPES = [
   "m2m",
   "wallet:debit",
@@ -10,9 +17,11 @@ export const MACHINE_SCOPES = [
   "resources:validate",
   "gateway:entitlements:read",
   "gateway:inventory:sync",
+  "gateway:model-facts:write",
   "ssh:target:read",
   "ssh:resource:read",
   "device:session:validate",
+  ...EXTERNAL_MACHINE_SCOPES,
 ] as const;
 export type MachineScope = (typeof MACHINE_SCOPES)[number];
 
@@ -37,6 +46,8 @@ export const DEFAULT_MACHINE_SCOPES: readonly MachineScope[] = [
 /** Scopes whose routes are served by auth-service itself (`m2m` opens none). */
 export function isAuthServiceMachineScope(scope: string): boolean {
   return (
-    scope !== "m2m" && (MACHINE_SCOPES as readonly string[]).includes(scope)
+    scope !== "m2m" &&
+    !(EXTERNAL_MACHINE_SCOPES as readonly string[]).includes(scope) &&
+    (MACHINE_SCOPES as readonly string[]).includes(scope)
   );
 }

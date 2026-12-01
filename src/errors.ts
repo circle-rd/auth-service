@@ -47,6 +47,12 @@ export const ERR = {
     msg = "Verify your email address before accepting this invitation",
   ) => new ApiError(403, "AUTH_015", msg),
   AUTH_016: (msg = "Session not found") => new ApiError(404, "AUTH_016", msg),
+  AUTH_017: (msg = "Password confirmation failed") =>
+    new ApiError(403, "AUTH_017", msg),
+  AUTH_018: (msg = "Second-factor confirmation failed") =>
+    new ApiError(403, "AUTH_018", msg),
+  AUTH_019: (msg = "A recent sign-in is required for this action") =>
+    new ApiError(403, "AUTH_019", msg),
 
   // ── APP ───────────────────────────────────────────────────────────────────
   APP_001: (msg = "Invalid application data", details?: unknown) =>
@@ -162,6 +168,13 @@ export const ERR = {
   ORG_013: (msg = "Team quota reached") => new ApiError(403, "ORG_013", msg),
   ORG_014: (msg = "Invitation token is not valid") =>
     new ApiError(404, "ORG_014", msg),
+  ORG_015: (msg = "This team is not public") =>
+    new ApiError(403, "ORG_015", msg),
+  ORG_016: (msg = "Only a team owner can change its visibility") =>
+    new ApiError(403, "ORG_016", msg),
+  ORG_017: (
+    msg = "Only a platform administrator or the team owner can delete this team",
+  ) => new ApiError(403, "ORG_017", msg),
   // ── RES ───────────────────────────────────────────────────────────────────
   RES_001: (msg = "Invalid resource data", details?: unknown) =>
     new ApiError(400, "RES_001", msg, details),
@@ -189,6 +202,35 @@ export const ERR = {
     new ApiError(409, "RES_012", msg),
   RES_013: (msg = "Resource scheme still has resources") =>
     new ApiError(409, "RES_013", msg),
+  RES_014: (
+    msg = "Permission level is not supported by this resource scheme",
+  ) => new ApiError(400, "RES_014", msg),
+  RES_015: (msg = "Resource grant is no longer active") =>
+    new ApiError(409, "RES_015", msg),
+  // A 4xx other than 401/403/408/429 makes the gateway stop retrying the event.
+  RES_016: (msg = "Usage event does not match a valid decision") =>
+    new ApiError(400, "RES_016", msg),
+  RES_017: (msg = "A username is required to declare this resource") =>
+    new ApiError(400, "RES_017", msg),
+  RES_018: (
+    msg = "The username is the namespace of resources the account owns",
+  ) => new ApiError(409, "RES_018", msg),
+  RES_019: (msg = "The relay still serves this model") =>
+    new ApiError(409, "RES_019", msg),
+  RES_020: (msg = "Only a revoked or expired grant can be deleted") =>
+    new ApiError(409, "RES_020", msg),
+
+  // ── KEY ───────────────────────────────────────────────────────────────────
+  KEY_001: (msg = "Malformed, unknown or revoked gateway key") =>
+    new ApiError(401, "KEY_001", msg),
+  KEY_002: (msg = "Gateway key not found") => new ApiError(404, "KEY_002", msg),
+  KEY_003: (msg = "Invalid gateway key payload") =>
+    new ApiError(400, "KEY_003", msg),
+  KEY_004: (
+    msg = "Gateway key admission failed: membership, application or organization",
+  ) => new ApiError(403, "KEY_004", msg),
+  KEY_005: (msg = "Active gateway key limit reached") =>
+    new ApiError(409, "KEY_005", msg),
 
   // ── SRV ───────────────────────────────────────────────────────────────────
   SRV_001: (msg = "Internal server error") => new ApiError(500, "SRV_001", msg),

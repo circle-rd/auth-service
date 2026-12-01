@@ -12,6 +12,7 @@ export interface UserOrganization {
   autoEnrollEnabled: boolean;
   role: string;
   team: boolean;
+  public: boolean;
 }
 
 /** The organizations the user belongs to, optionally only teams or only non-teams. */
@@ -30,6 +31,7 @@ export async function listUserOrganizations(
       autoEnrollEnabled: organization.autoEnrollEnabled,
       role: member.role,
       team: organization.team,
+      public: organization.isPublic,
     })
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))

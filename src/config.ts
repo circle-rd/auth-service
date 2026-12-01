@@ -230,12 +230,38 @@ const envSchema = z
       .min(1)
       .max(3650)
       .default(400),
+    // Revoked or expired grants and spent invitations are deleted this long
+    // after they stopped counting.
+    RESOURCE_GRANT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(90),
     RESOURCE_RETENTION_SWEEP_HOURS: z.coerce
       .number()
       .int()
       .min(1)
       .max(168)
       .default(24),
+    // Lifetime of a signed gateway decision. The gateway caches a decision for
+    // at most 30 seconds, so the default leaves a margin without delaying a
+    // revocation.
+    GATEWAY_DECISION_TTL_S: z.coerce
+      .number()
+      .int()
+      .min(30)
+      .max(300)
+      .default(60),
+
+    // Long-lived consumer credentials: issued by auth-service, resolved by the
+    // LiteLLM hook on every request. The cap counts active keys only.
+    PERSONAL_GATEWAY_KEYS_ENABLED: envBoolean(true),
+    PERSONAL_GATEWAY_KEYS_MAX_PER_USER: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(20),
 
     // CAPTCHA on credential endpoints. Deliberately opt-in via CAPTCHA_ENABLED
     // (not merely by setting keys): enabling it rejects sign-in, sign-up and
@@ -312,6 +338,23 @@ const envSchema = z
     // Stripe (optional — billing integration)
     STRIPE_SECRET_KEY: z.string().optional(),
     STRIPE_WEBHOOK_SECRET: z.string().optional(),
+
+    // Shared secret for signed callbacks from the onboarding backend. When
+    // unset, the internal landing routes are disabled (503).
+    LANDING_INTERNAL_SECRET: z.string().min(32).optional(),
+    LANDING_INTERNAL_MAX_SKEW_S: z.coerce
+      .number()
+      .int()
+      .min(10)
+      .max(3600)
+      .default(300),
+
+    // Model Context Protocol server. Disabled by default: enabling it exposes
+    // `/mcp` to OAuth bearer tokens carrying the MCP scopes.
+    MCP_ENABLED: envBoolean(false),
+    // Optional comma-separated OAuth client ids allowed to call `/mcp`. Empty
+    // means any client whose token carries the MCP scopes.
+    MCP_ALLOWED_CLIENT_IDS: z.string().optional(),
 
     // Bounds of an online wallet top-up, in whole euros. Currency conversion for
     // the customer is delegated to Stripe (Adaptive Pricing).
@@ -545,7 +588,13 @@ export const config = {
       .filter(Boolean),
     accessEventRetentionDays: parsed.data.RESOURCE_ACCESS_EVENT_RETENTION_DAYS,
     usageRecordRetentionDays: parsed.data.RESOURCE_USAGE_RECORD_RETENTION_DAYS,
+    grantRetentionDays: parsed.data.RESOURCE_GRANT_RETENTION_DAYS,
     retentionSweepHours: parsed.data.RESOURCE_RETENTION_SWEEP_HOURS,
+    decisionTtlSeconds: parsed.data.GATEWAY_DECISION_TTL_S,
+  },
+  personalGatewayKeys: {
+    enabled: parsed.data.PERSONAL_GATEWAY_KEYS_ENABLED,
+    maxPerUser: parsed.data.PERSONAL_GATEWAY_KEYS_MAX_PER_USER,
   },
   captcha: {
     enabled: !!(
@@ -578,6 +627,18 @@ export const config = {
   stripe: {
     secretKey: parsed.data.STRIPE_SECRET_KEY,
     webhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET,
+  },
+  landing: {
+    internalSecret: parsed.data.LANDING_INTERNAL_SECRET,
+    maxSkewSeconds: parsed.data.LANDING_INTERNAL_MAX_SKEW_S,
+  },
+  mcp: {
+    enabled: parsed.data.MCP_ENABLED,
+    allowedClientIds: (parsed.data.MCP_ALLOWED_CLIENT_IDS ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+    resourceUrl: `${parsed.data.BETTER_AUTH_URL.replace(/\/+$/, "")}/mcp`,
   },
   wallet: {
     minTopupCents: parsed.data.WALLET_TOPUP_MIN_EUR * 100,

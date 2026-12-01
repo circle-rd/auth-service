@@ -39,6 +39,8 @@ from entitlements import (
     ENTITLEMENTS_METADATA_KEY,
     USAGE_METADATA_KEY,
     Entitlements,
+    EntitlementsDenied,
+    EntitlementsRejected,
     EntitlementsUnavailable,
     resolver,
 )
@@ -74,6 +76,7 @@ NO_MODEL_SENTINEL = SpecialModelNames.no_default_models.value
 NO_MCP_SENTINEL = SpecialMCPServerNames.no_mcp_servers.value
 
 MCP_SERVER_ROUTE_RE = re.compile(r"^/(?!(?i:v1)/)[^/]+/mcp(/.*)?$")
+PERSONAL_KEY_RE = re.compile(r"^cgk_[A-Za-z0-9_-]{43}$")
 DISCOVERY_ROUTES = frozenset({"/v1/agents", "/v1/mcp/server"})
 
 _keys: dict[str, jwt.PyJWK] = {}
@@ -144,12 +147,11 @@ def _permission(entitlements: Entitlements) -> LiteLLM_ObjectPermissionTable:
     )
 
 
-def _usage_context(
-    entitlements: Entitlements, subject_id: str, client_id: str
-) -> dict:
+def _usage_context(entitlements: Entitlements) -> dict:
+    # The person and the application are not repeated here: a usage event names
+    # the decision, and auth-service reads both from it.
     return {
-        "subjectId": subject_id,
-        "clientId": client_id,
+        "decisionId": entitlements.decision_id,
         "resources": [
             {
                 "resourceId": resource.resource_id,
@@ -160,32 +162,47 @@ def _usage_context(
                 "parentName": resource.parent_name,
                 "applicationSlug": resource.application_slug,
                 "ownerType": resource.owner_type,
-                "ownerId": resource.owner_id,
             }
             for resource in entitlements.resources
         ],
     }
 
 
-def _identity(claims: dict, entitlements: Entitlements) -> UserAPIKeyAuth:
-    subject_id = claims["sub"]
-    client_id = claims["azp"]
+def _identity_from(
+    subject_id: str,
+    client_id: str,
+    entitlements: Entitlements,
+    api_key: str,
+    preferred_username: str = "",
+) -> UserAPIKeyAuth:
     return UserAPIKeyAuth(
-        api_key=f"jwt:{subject_id}",
+        api_key=api_key,
         user_id=subject_id,
         user_role=LitellmUserRoles.CUSTOMER,
         models=list(entitlements.models) or [NO_MODEL_SENTINEL],
+        aliases=dict(entitlements.routing),
         object_permission=_permission(entitlements),
         metadata={
             "azp": client_id,
-            "preferredUsername": str(claims.get("preferred_username", "")),
+            "preferredUsername": preferred_username,
             ENTITLEMENTS_METADATA_KEY: {
                 "models": list(entitlements.models),
                 "agents": list(entitlements.agents),
                 "mcpServers": list(entitlements.mcp_servers),
             },
-            USAGE_METADATA_KEY: _usage_context(entitlements, subject_id, client_id),
+            USAGE_METADATA_KEY: _usage_context(entitlements),
         },
+    )
+
+
+def _identity(claims: dict, entitlements: Entitlements) -> UserAPIKeyAuth:
+    subject_id = claims["sub"]
+    return _identity_from(
+        subject_id,
+        claims["azp"],
+        entitlements,
+        f"jwt:{subject_id}",
+        str(claims.get("preferred_username", "")),
     )
 
 
@@ -202,6 +219,38 @@ async def user_api_key_auth(
     # them itself; an unknown key is refused there.
     if api_key.startswith("sk-"):
         return None
+
+    # Personal gateway keys are resolved on every request and never cached:
+    # revocation takes effect on the next call.
+    if api_key.startswith("cgk_"):
+        if not PERSONAL_KEY_RE.match(api_key):
+            raise _reject("Invalid or expired access token")
+        if not _is_client_route(request.url.path, request.method):
+            raise ProxyException(
+                message="This endpoint is not available to users",
+                type="auth_error",
+                param="route",
+                code=403,
+            )
+        try:
+            entitlements = await resolver().resolve_key(api_key)
+        except EntitlementsRejected:
+            raise _reject("Invalid or expired access token") from None
+        except EntitlementsDenied:
+            raise ProxyException(
+                message="This key is not allowed to use shared resources",
+                type="auth_error",
+                param="api_key",
+                code=403,
+            ) from None
+        except EntitlementsUnavailable:
+            raise _unavailable("Could not resolve entitlements; try again") from None
+        return _identity_from(
+            entitlements.subject_id,
+            entitlements.client_id,
+            entitlements,
+            f"cgk:{entitlements.key_id}",
+        )
 
     try:
         kid = jwt.get_unverified_header(api_key).get("kid")
@@ -235,7 +284,16 @@ async def user_api_key_auth(
         )
 
     try:
-        entitlements = await resolver().resolve(claims["sub"], claims["azp"])
+        entitlements = await resolver().resolve(
+            api_key, claims["sub"], claims["azp"]
+        )
+    except EntitlementsDenied:
+        raise ProxyException(
+            message="This client is not allowed to use shared resources",
+            type="auth_error",
+            param="api_key",
+            code=403,
+        ) from None
     except EntitlementsUnavailable:
         raise _unavailable("Could not resolve entitlements; try again") from None
     return _identity(claims, entitlements)

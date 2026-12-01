@@ -21,7 +21,7 @@ import {
 } from "../db/schema.js";
 import { oauthClient, user as userTable } from "../db/auth-schema.js";
 import { and, eq } from "drizzle-orm";
-import { cleanDb } from "./helpers/db.js";
+import { cleanDb, ensureUser } from "./helpers/db.js";
 import { makeAdminSession, makeSuperadminSession } from "./helpers/auth.js";
 import { auth } from "../auth.js";
 import { reconcileTokenAuthMethod } from "../compat/token-auth.js";
@@ -65,6 +65,7 @@ function asAdmin() {
 
 async function createApp(slug = "test-app") {
   asAdmin();
+  await ensureUser("superadmin-1", "superadmin");
   const res = await app.inject({
     method: "POST",
     url: "/",
@@ -83,6 +84,11 @@ async function createAppAs(
   slug: string,
 ): Promise<string> {
   vi.spyOn(auth.api, "getSession").mockResolvedValue(session);
+  if (!session) throw new Error("createAppAs requires a session");
+  await ensureUser(
+    session.user.id,
+    (session.user as { role?: string | null }).role ?? "user",
+  );
   const res = await app.inject({
     method: "POST",
     url: "/",
@@ -173,6 +179,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → a public app has no machine scope", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     await app.inject({
       method: "POST",
       url: "/",
@@ -185,8 +192,35 @@ describe("applicationRoutes integration", () => {
     expect(client?.scopes).toEqual([]);
   });
 
+  it("POST / starts in demo mode and only a PATCH switches it to production", async () => {
+    const created = await createApp("demo-flag");
+    expect(created.statusCode).toBe(201);
+    const id = created.json<{ application: { id: string } }>().application.id;
+    expect(
+      created.json<{ application: { demoMode: boolean } }>().application.demoMode,
+    ).toBe(true);
+
+    const production = await app.inject({
+      method: "PATCH",
+      url: `/${id}`,
+      payload: { demoMode: false },
+    });
+    expect(production.statusCode).toBe(200);
+    expect(
+      production.json<{ application: { demoMode: boolean } }>().application
+        .demoMode,
+    ).toBe(false);
+
+    const [row] = await db
+      .select({ demoMode: applications.demoMode })
+      .from(applications)
+      .where(eq(applications.id, id));
+    expect(row?.demoMode).toBe(false);
+  });
+
   it("POST and PATCH / round-trip the per-application resource sharing flag", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const created = await app.inject({
       method: "POST",
       url: "/",
@@ -257,6 +291,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → public app has no clientSecret", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const res = await app.inject({
       method: "POST",
       url: "/",
@@ -269,6 +304,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → stores PKCE and token endpoint authentication settings", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const res = await app.inject({
       method: "POST",
       url: "/",
@@ -309,6 +345,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → public clients cannot disable PKCE or choose a secret auth method", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const noPkce = await app.inject({
       method: "POST",
       url: "/",
@@ -372,6 +409,7 @@ describe("applicationRoutes integration", () => {
 
   it("PATCH /:id → an explicit token auth choice survives reconciliation", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const created = await app.inject({
       method: "POST",
       url: "/",
@@ -407,6 +445,7 @@ describe("applicationRoutes integration", () => {
 
   it("PATCH /:id → public clients cannot disable PKCE", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const created = await app.inject({
       method: "POST",
       url: "/",

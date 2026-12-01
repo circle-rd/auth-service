@@ -69,7 +69,7 @@ function mockDomainVerification(domain: string): DomainVerificationRecord {
 
 export async function createOrganization(body: { name: string; slug: string; logo?: string; domain?: string; verifyDomain?: boolean; metadata?: string }): Promise<{ organization: Organization; domainVerification?: DomainVerificationRecord }> {
   if (USE_MOCK) {
-    const org: Organization = { id: `org_${Math.random().toString(36).slice(2)}`, name: body.name, slug: body.slug, logo: body.logo ?? null, domain: body.domain ?? null, autoEnrollEnabled: false, team: false, domainVerifiedAt: null, domainVerificationToken: null, createdAt: new Date().toISOString(), metadata: body.metadata ?? null, members: [] };
+    const org: Organization = { id: `org_${Math.random().toString(36).slice(2)}`, name: body.name, slug: body.slug, logo: body.logo ?? null, domain: body.domain ?? null, autoEnrollEnabled: false, team: false, public: false, domainVerifiedAt: null, domainVerificationToken: null, createdAt: new Date().toISOString(), metadata: body.metadata ?? null, members: [] };
     MOCK_ORGANIZATIONS.push(org);
     const verify = !!org.domain && body.verifyDomain !== false;
     if (verify) org.domainVerificationToken = 'mock-token';
@@ -81,7 +81,7 @@ export async function createOrganization(body: { name: string; slug: string; log
   return apiFetch<{ organization: Organization; domainVerification?: DomainVerificationRecord }>('/admin/organizations', { method: 'POST', body: JSON.stringify(body) });
 }
 
-export async function updateOrganization(id: string, body: Partial<{ name: string; slug: string; logo: string | null; domain: string | null; autoEnrollEnabled: boolean; verifyDomain: boolean; metadata: string }>): Promise<{ organization: Organization; domainVerification?: DomainVerificationRecord }> {
+export async function updateOrganization(id: string, body: Partial<{ name: string; slug: string; logo: string | null; domain: string | null; autoEnrollEnabled: boolean; public: boolean; verifyDomain: boolean; metadata: string }>): Promise<{ organization: Organization; domainVerification?: DomainVerificationRecord }> {
   if (USE_MOCK) {
     const idx = MOCK_ORGANIZATIONS.findIndex(o => o.id === id);
     if (idx < 0) throw new Error('Organization not found');

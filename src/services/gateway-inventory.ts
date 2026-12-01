@@ -6,9 +6,18 @@ import {
   type GatewayObjectKind,
 } from "../db/gateway-schema.js";
 import { logger } from "../logger.js";
+import {
+  emptyRoutingTargets,
+  resolveRoutingTargets,
+} from "./routing-plans/resolve-routing.js";
 import { syncAndAnnounce } from "./gateway-inventory-sync.js";
 import { listAccessibleResources } from "./resources/access.js";
-import { litellmLocatorName, projectionOwners } from "./resources/uri.js";
+import type { CallerApplication } from "./resources/application-scope.js";
+import {
+  gatewayNameOfLocator,
+  litellmLocatorName,
+  projectionOwners,
+} from "./resources/uri.js";
 import type { ResourceView } from "./resources/registry.js";
 
 const LITELLM_SCHEMES = new Set(["llm", "agent", "mcp"]);
@@ -22,7 +31,6 @@ export interface GatewayEntitlementResource {
   parentName: string;
   applicationSlug: string;
   ownerType: "user" | "application";
-  ownerId: string;
 }
 
 export interface GatewayEntitlements {
@@ -31,6 +39,7 @@ export interface GatewayEntitlements {
   mcpServers: string[];
   mcpToolPermissions: Record<string, string[]>;
   resources: GatewayEntitlementResource[];
+  routing: Record<string, string | null>;
 }
 
 type InventoryTarget =
@@ -43,9 +52,8 @@ export function gatewayTargetForResource(
   locator: string,
 ): InventoryTarget | null {
   if (!LITELLM_SCHEMES.has(scheme)) return null;
-  const separator = locator.indexOf("/");
-  if (separator <= 0 || separator === locator.length - 1) return null;
-  const rest = locator.slice(separator + 1);
+  const rest = gatewayNameOfLocator(locator);
+  if (rest === null) return null;
   if (scheme === "llm") return { kind: "model", name: rest, parentName: "" };
   if (scheme === "agent") return { kind: "agent", name: rest, parentName: "" };
   const toolSeparator = rest.lastIndexOf("/tool/");
@@ -124,10 +132,17 @@ export async function linkResourceToGatewayObject(
   return true;
 }
 
+/** What the subject may reach through one application, never the global view. */
 export async function listGatewayEntitlements(
   userId: string,
+  caller: CallerApplication,
+  options: { pool?: string } = {},
 ): Promise<GatewayEntitlements> {
-  const accessible = await listAccessibleResources({ subjectId: userId });
+  const accessible = await listAccessibleResources({
+    subjectId: userId,
+    caller,
+    ...(options.pool !== undefined ? { pool: options.pool } : {}),
+  });
   const lite = accessible.filter((item) => LITELLM_SCHEMES.has(item.scheme));
   if (lite.length === 0) {
     return {
@@ -136,6 +151,7 @@ export async function listGatewayEntitlements(
       mcpServers: [],
       mcpToolPermissions: {},
       resources: [],
+      routing: emptyRoutingTargets(),
     };
   }
   const links = await db
@@ -145,6 +161,7 @@ export async function listGatewayEntitlements(
       litellmId: gatewayObjects.litellmId,
       objectName: gatewayObjects.objectName,
       parentName: gatewayObjects.parentName,
+      metadata: gatewayObjects.metadata,
     })
     .from(resourceGatewayLinks)
     .innerJoin(
@@ -163,6 +180,7 @@ export async function listGatewayEntitlements(
   const byResource = new Map(links.map((link) => [link.resourceId, link]));
 
   const models = new Set<string>();
+  const modelMetadata = new Map<string, Record<string, unknown>>();
   const agents = new Set<string>();
   const mcpServers = new Set<string>();
   const serverLevel = new Set<string>();
@@ -172,8 +190,10 @@ export async function listGatewayEntitlements(
   for (const item of lite) {
     const link = byResource.get(item.resourceId);
     if (!link) continue;
-    if (link.kind === "model") models.add(link.objectName);
-    else if (link.kind === "agent") agents.add(link.litellmId);
+    if (link.kind === "model") {
+      models.add(link.objectName);
+      modelMetadata.set(link.objectName, link.metadata);
+    } else if (link.kind === "agent") agents.add(link.litellmId);
     else if (link.kind === "mcp_server") {
       mcpServers.add(link.objectName);
       serverLevel.add(link.objectName);
@@ -190,9 +210,20 @@ export async function listGatewayEntitlements(
       parentName: link.parentName,
       applicationSlug: item.applicationSlug,
       ownerType: item.ownerType,
-      ownerId: item.ownerId,
     });
   }
+
+  const routing = await resolveRoutingTargets(
+    {
+      subjectId: userId,
+      applicationId: caller.slug,
+      pool: options.pool ?? null,
+    },
+    [...models].map((name) => ({
+      name,
+      metadata: modelMetadata.get(name) ?? {},
+    })),
+  );
 
   return {
     models: [...models],
@@ -204,5 +235,6 @@ export async function listGatewayEntitlements(
         .map(([server, names]) => [server, [...names]]),
     ),
     resources,
+    routing,
   };
 }

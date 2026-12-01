@@ -45,12 +45,15 @@ CREATE TABLE "applications" (
 	"billing_mode" text DEFAULT 'none' NOT NULL,
 	"resource_sharing_enabled" boolean DEFAULT false NOT NULL,
 	"teams_enabled" boolean DEFAULT false NOT NULL,
+	"auto_share_relay_models" boolean DEFAULT false NOT NULL,
 	"resource_webhook_url" text,
 	"resource_webhook_secret" text,
 	"allowed_scopes" text[] DEFAULT '{"openid","profile","email"}' NOT NULL,
 	"redirect_uris" text[] DEFAULT '{}' NOT NULL,
 	"is_public" boolean DEFAULT false NOT NULL,
 	"is_system" boolean DEFAULT false NOT NULL,
+	"demo_mode" boolean DEFAULT true NOT NULL,
+	"created_by" text,
 	"url" text,
 	"allowed_resources" text[] DEFAULT '{}' NOT NULL,
 	"icon" text,
@@ -58,6 +61,7 @@ CREATE TABLE "applications" (
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "applications_slug_namespace_check" CHECK ("applications"."slug" !~ '^u-'),
 	CONSTRAINT "applications_billing_mode_check" CHECK ("applications"."billing_mode" IN ('none', 'delegated'))
 );
 --> statement-breakpoint
@@ -69,6 +73,21 @@ CREATE TABLE "billing_customers" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "billing_customers_owner_type_check" CHECK ("billing_customers"."owner_type" IN ('user', 'org'))
+);
+--> statement-breakpoint
+CREATE TABLE "billing_payment_methods" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_id" text NOT NULL,
+	"stripe_payment_method_id" text NOT NULL,
+	"brand" text NOT NULL,
+	"last4" text NOT NULL,
+	"exp_month" integer NOT NULL,
+	"exp_year" integer NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "billing_payment_methods_owner_type_check" CHECK ("billing_payment_methods"."owner_type" IN ('user', 'org')),
+	CONSTRAINT "billing_payment_methods_last4_check" CHECK ("billing_payment_methods"."last4" ~ '^[0-9]{4}$')
 );
 --> statement-breakpoint
 CREATE TABLE "billing_usage_events" (
@@ -511,6 +530,7 @@ CREATE TABLE "organization" (
 	"slug" text NOT NULL,
 	"logo" text,
 	"team" boolean DEFAULT false NOT NULL,
+	"is_public" boolean DEFAULT false NOT NULL,
 	"created_by" text,
 	"domain" text,
 	"domain_verification_token" text,
@@ -520,7 +540,8 @@ CREATE TABLE "organization" (
 	"auto_enroll_enabled" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp NOT NULL,
 	"metadata" text,
-	CONSTRAINT "organization_slug_unique" UNIQUE("slug")
+	CONSTRAINT "organization_slug_unique" UNIQUE("slug"),
+	CONSTRAINT "organization_public_team_check" CHECK (NOT "organization"."is_public" OR "organization"."team")
 );
 --> statement-breakpoint
 CREATE TABLE "passkey" (
@@ -582,6 +603,9 @@ CREATE TABLE "user" (
 	"age_verified" boolean DEFAULT false NOT NULL,
 	"age_verified_at" timestamp,
 	"age_verification_method" text,
+	"card_verified" boolean DEFAULT false NOT NULL,
+	"card_verified_at" timestamp,
+	"card_verification_method" text,
 	"auto_enroll_eligible" boolean DEFAULT false NOT NULL,
 	"first_name" text,
 	"last_name" text,
@@ -648,15 +672,15 @@ CREATE TABLE "resource_grants" (
 	"resource_id" uuid NOT NULL,
 	"subject_type" text NOT NULL,
 	"subject_id" text,
-	"permission" text DEFAULT 'use' NOT NULL,
+	"permission" text DEFAULT 'read' NOT NULL,
 	"expires_at" timestamp with time zone,
 	"revoked_at" timestamp with time zone,
 	"created_by" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "resource_grants_subject_type_check" CHECK ("resource_grants"."subject_type" IN ('user', 'organization', 'plan', 'everyone')),
+	CONSTRAINT "resource_grants_subject_type_check" CHECK ("resource_grants"."subject_type" IN ('user', 'organization', 'plan', 'everyone', 'application')),
 	CONSTRAINT "resource_grants_subject_id_check" CHECK (("resource_grants"."subject_type" = 'everyone' AND "resource_grants"."subject_id" IS NULL)
         OR ("resource_grants"."subject_type" <> 'everyone' AND "resource_grants"."subject_id" IS NOT NULL)),
-	CONSTRAINT "resource_grants_permission_check" CHECK ("resource_grants"."permission" = 'use'),
+	CONSTRAINT "resource_grants_permission_check" CHECK ("resource_grants"."permission" IN ('read', 'write')),
 	CONSTRAINT "resource_grants_created_by_check" CHECK (length("resource_grants"."created_by") > 0)
 );
 --> statement-breakpoint
@@ -665,11 +689,13 @@ CREATE TABLE "resource_invitations" (
 	"token_hash" text NOT NULL,
 	"email" text NOT NULL,
 	"resource_id" uuid NOT NULL,
+	"permission" text DEFAULT 'read' NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
 	"consumed_at" timestamp with time zone,
 	"revoked_at" timestamp with time zone,
 	"created_by" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "resource_invitations_permission_check" CHECK ("resource_invitations"."permission" IN ('read', 'write')),
 	CONSTRAINT "resource_invitations_created_by_check" CHECK (length("resource_invitations"."created_by") > 0)
 );
 --> statement-breakpoint
@@ -709,6 +735,7 @@ CREATE TABLE "resource_usage_records" (
 	"subject_id" text,
 	"client_id" text NOT NULL,
 	"application_id" uuid,
+	"gateway_key_id" uuid,
 	"request_id" text NOT NULL,
 	"prompt_tokens" bigint,
 	"completion_tokens" bigint,
@@ -793,6 +820,22 @@ CREATE TABLE "resource_gateway_links" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "personal_gateway_keys" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"application_id" uuid NOT NULL,
+	"organization_id" text,
+	"label" text NOT NULL,
+	"key_hash" text NOT NULL,
+	"masked_key" text NOT NULL,
+	"last_used_at" timestamp with time zone,
+	"revoked_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "personal_gateway_keys_label_check" CHECK (length("personal_gateway_keys"."label") BETWEEN 1 AND 80),
+	CONSTRAINT "personal_gateway_keys_hash_check" CHECK (length("personal_gateway_keys"."key_hash") = 43)
+);
+--> statement-breakpoint
 CREATE TABLE "ssh_recipient_keys" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" text NOT NULL,
@@ -859,6 +902,7 @@ ALTER TABLE "app_permissions" ADD CONSTRAINT "app_permissions_application_id_app
 ALTER TABLE "app_role_permissions" ADD CONSTRAINT "app_role_permissions_role_id_app_roles_id_fk" FOREIGN KEY ("role_id") REFERENCES "public"."app_roles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "app_role_permissions" ADD CONSTRAINT "app_role_permissions_permission_id_app_permissions_id_fk" FOREIGN KEY ("permission_id") REFERENCES "public"."app_permissions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "app_roles" ADD CONSTRAINT "app_roles_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "applications" ADD CONSTRAINT "applications_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "billing_usage_events" ADD CONSTRAINT "billing_usage_events_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "billing_usage_periods" ADD CONSTRAINT "billing_usage_periods_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "consumption_aggregates" ADD CONSTRAINT "consumption_aggregates_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -913,11 +957,15 @@ ALTER TABLE "resource_grants" ADD CONSTRAINT "resource_grants_resource_id_resour
 ALTER TABLE "resource_invitations" ADD CONSTRAINT "resource_invitations_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resource_usage_records" ADD CONSTRAINT "resource_usage_records_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resource_usage_records" ADD CONSTRAINT "resource_usage_records_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "resource_usage_records" ADD CONSTRAINT "resource_usage_records_gateway_key_id_personal_gateway_keys_id_fk" FOREIGN KEY ("gateway_key_id") REFERENCES "public"."personal_gateway_keys"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resource_webhook_deliveries" ADD CONSTRAINT "resource_webhook_deliveries_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resources" ADD CONSTRAINT "resources_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resources" ADD CONSTRAINT "resources_scheme_resource_schemes_scheme_fk" FOREIGN KEY ("scheme") REFERENCES "public"."resource_schemes"("scheme") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resource_gateway_links" ADD CONSTRAINT "resource_gateway_links_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "resource_gateway_links" ADD CONSTRAINT "resource_gateway_links_gateway_object_id_gateway_objects_id_fk" FOREIGN KEY ("gateway_object_id") REFERENCES "public"."gateway_objects"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "personal_gateway_keys" ADD CONSTRAINT "personal_gateway_keys_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "personal_gateway_keys" ADD CONSTRAINT "personal_gateway_keys_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "personal_gateway_keys" ADD CONSTRAINT "personal_gateway_keys_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ssh_recipient_keys" ADD CONSTRAINT "ssh_recipient_keys_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ssh_resource_details" ADD CONSTRAINT "ssh_resource_details_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ssh_resource_identities" ADD CONSTRAINT "ssh_resource_identities_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -928,8 +976,11 @@ CREATE INDEX "app_delegation_lookup_idx" ON "app_delegation" USING btree ("user_
 CREATE UNIQUE INDEX "app_permissions_app_resource_action_idx" ON "app_permissions" USING btree ("application_id","resource","action");--> statement-breakpoint
 CREATE UNIQUE INDEX "app_roles_app_name_idx" ON "app_roles" USING btree ("application_id","name");--> statement-breakpoint
 CREATE UNIQUE INDEX "applications_slug_idx" ON "applications" USING btree ("slug");--> statement-breakpoint
+CREATE INDEX "applications_created_by_idx" ON "applications" USING btree ("created_by");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_customers_owner_idx" ON "billing_customers" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_customers_stripe_idx" ON "billing_customers" USING btree ("stripe_customer_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_payment_methods_owner_idx" ON "billing_payment_methods" USING btree ("owner_type","owner_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "billing_payment_methods_stripe_idx" ON "billing_payment_methods" USING btree ("stripe_payment_method_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "billing_usage_events_idem_idx" ON "billing_usage_events" USING btree ("application_id","idempotency_key");--> statement-breakpoint
 CREATE INDEX "billing_usage_events_pending_idx" ON "billing_usage_events" USING btree ("stripe_meter_event_identifier");--> statement-breakpoint
 CREATE INDEX "consumption_entries_user_app_key_idx" ON "consumption_entries" USING btree ("user_id","application_id","key");--> statement-breakpoint
@@ -1016,6 +1067,8 @@ CREATE UNIQUE INDEX "gateway_objects_litellm_idx" ON "gateway_objects" USING btr
 CREATE UNIQUE INDEX "gateway_objects_name_idx" ON "gateway_objects" USING btree ("kind","object_name","parent_name") WHERE "gateway_objects"."is_active" = true;--> statement-breakpoint
 CREATE INDEX "gateway_objects_active_idx" ON "gateway_objects" USING btree ("kind","is_active");--> statement-breakpoint
 CREATE INDEX "resource_gateway_links_object_idx" ON "resource_gateway_links" USING btree ("gateway_object_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "personal_gateway_keys_hash_idx" ON "personal_gateway_keys" USING btree ("key_hash");--> statement-breakpoint
+CREATE INDEX "personal_gateway_keys_user_idx" ON "personal_gateway_keys" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "ssh_recipient_keys_public_active_idx" ON "ssh_recipient_keys" USING btree ("public_key") WHERE "ssh_recipient_keys"."revoked_at" IS NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "ssh_recipient_keys_fingerprint_active_idx" ON "ssh_recipient_keys" USING btree ("fingerprint") WHERE "ssh_recipient_keys"."revoked_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "ssh_recipient_keys_user_idx" ON "ssh_recipient_keys" USING btree ("user_id");--> statement-breakpoint

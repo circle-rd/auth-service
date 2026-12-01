@@ -30,6 +30,7 @@ interface Actor {
 }
 
 let superadmin: Actor;
+let admin: Actor;
 let alice: Actor;
 let bob: Actor;
 let carol: Actor;
@@ -38,9 +39,19 @@ let dave: Actor;
 interface OrganizationRow {
   id: string;
   team: boolean;
+  public: boolean;
   role?: string;
   name: string;
   slug: string;
+}
+
+// Every call gets its own source address: the credential and team-write
+// endpoints are rate-limited per client address and these requests are test
+// fixtures, not one client sharing a bucket.
+let nextAddress = 1;
+function freshAddress(): string {
+  nextAddress += 1;
+  return `10.21.0.${nextAddress}`;
 }
 
 async function api<T = unknown>(
@@ -57,6 +68,7 @@ async function api<T = unknown>(
     url,
     headers,
     payload: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    remoteAddress: freshAddress(),
   });
   return {
     status: res.statusCode,
@@ -66,12 +78,13 @@ async function api<T = unknown>(
 
 async function signInAs(
   email: string,
-  role: "user" | "superadmin",
+  role: "user" | "admin" | "superadmin",
 ): Promise<Actor> {
   const { cookie } = await signUpAndSignIn(handle, {
     email,
     password: "Password123!",
     name: email,
+    remoteAddress: freshAddress(),
   });
   if (role !== "user") {
     await db.update(userTable).set({ role }).where(eq(userTable.email, email));
@@ -84,11 +97,15 @@ async function signInAs(
   return { id: row.id, cookie };
 }
 
-async function createTeam(actor: Actor, name: string) {
+async function createTeam(
+  actor: Actor,
+  name: string,
+  extra: Record<string, unknown> = {},
+) {
   const res = await api<{ organization: OrganizationRow }>(
     "POST",
     "/api/user/organizations",
-    { cookie: actor.cookie, body: { name } },
+    { cookie: actor.cookie, body: { name, ...extra } },
   );
   expect(res.status).toBe(201);
   return res.body.organization;
@@ -139,6 +156,43 @@ async function listMine(actor: Actor, query = "") {
   );
   expect(res.status).toBe(200);
   return res.body.organizations;
+}
+
+interface DiscoverableTeamRow {
+  id: string;
+  name: string;
+  slug: string;
+  logo: string | null;
+  public: boolean;
+  member: boolean;
+  role: string | null;
+  createdAt: string;
+}
+
+async function discover(actor: Actor, query = "") {
+  const res = await api<{ teams: DiscoverableTeamRow[]; total: number }>(
+    "GET",
+    `/api/user/organizations/discover${query}`,
+    { cookie: actor.cookie },
+  );
+  expect(res.status).toBe(200);
+  return res.body;
+}
+
+async function joinPublic(actor: Actor, organizationId: string) {
+  return api<{ organization: OrganizationRow }>(
+    "POST",
+    `/api/user/organizations/${organizationId}/join`,
+    { cookie: actor.cookie },
+  );
+}
+
+async function setPublic(actor: Actor, organizationId: string, value: boolean) {
+  return api<{ organization: OrganizationRow }>(
+    "PATCH",
+    `/api/user/organizations/${organizationId}`,
+    { cookie: actor.cookie, body: { public: value } },
+  );
 }
 
 function createPkcePair(): { verifier: string; challenge: string } {
@@ -230,6 +284,7 @@ beforeAll(async () => {
   // Alice creates many teams across the file; the quota is exercised on its own user.
   (config.teams as { maxPerUser: number }).maxPerUser = 1000;
   superadmin = await signInAs("root@example.com", "superadmin");
+  admin = await signInAs("admin@example.com", "admin");
   alice = await signInAs("alice@example.com", "user");
   bob = await signInAs("bob@example.com", "user");
   carol = await signInAs("carol@example.com", "user");
@@ -251,6 +306,7 @@ describe("team creation", () => {
     expect(res.body.organization).toMatchObject({
       name: "Acme Team",
       team: true,
+      public: false,
       role: "owner",
       logo: null,
     });
@@ -555,6 +611,246 @@ describe("leave", () => {
   });
 });
 
+describe("team deletion", () => {
+  it("lets the owner delete a team and clears active organization sessions", async () => {
+    const team = await createTeam(alice, "Owner Delete Team");
+    await db
+      .update(sessionTable)
+      .set({ activeOrganizationId: team.id })
+      .where(eq(sessionTable.userId, alice.id));
+
+    const res = await api("DELETE", `/api/user/organizations/${team.id}`, {
+      cookie: alice.cookie,
+    });
+    expect(res.status).toBe(204);
+
+    const remaining = await listMine(alice);
+    expect(remaining.map((row) => row.id)).not.toContain(team.id);
+    const sessions = await db
+      .select({ active: sessionTable.activeOrganizationId })
+      .from(sessionTable)
+      .where(eq(sessionTable.userId, alice.id));
+    expect(sessions.every((row) => row.active === null)).toBe(true);
+  });
+
+  it("refuses a member with ORG_017 and an unknown team with ORG_001", async () => {
+    const team = await createTeam(alice, "Protected Delete Team");
+    expect((await join(bob, await issueToken(alice, team.id))).status).toBe(
+      201,
+    );
+
+    const member = await api("DELETE", `/api/user/organizations/${team.id}`, {
+      cookie: bob.cookie,
+    });
+    expect(member.status).toBe(403);
+    expect(member.body).toMatchObject({ error: { code: "ORG_017" } });
+
+    const unknown = await api(
+      "DELETE",
+      "/api/user/organizations/missing-team",
+      { cookie: alice.cookie },
+    );
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ error: { code: "ORG_001" } });
+  });
+
+  it("lets a platform admin and a superadmin delete a team they do not own", async () => {
+    const byAdmin = await createTeam(alice, "Admin Delete Team");
+    const deletedByAdmin = await api(
+      "DELETE",
+      `/api/user/organizations/${byAdmin.id}`,
+      { cookie: admin.cookie },
+    );
+    expect(deletedByAdmin.status).toBe(204);
+
+    const bySuperadmin = await createTeam(alice, "Superadmin Delete Team");
+    const deletedBySuperadmin = await api(
+      "DELETE",
+      `/api/user/organizations/${bySuperadmin.id}`,
+      { cookie: superadmin.cookie },
+    );
+    expect(deletedBySuperadmin.status).toBe(204);
+  });
+
+  it("refuses a company with ORG_012 even for a platform administrator", async () => {
+    const companyId = await createCompany(alice.id, "Delete Company");
+    const res = await api(
+      "DELETE",
+      `/api/user/organizations/${companyId}`,
+      { cookie: superadmin.cookie },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: { code: "ORG_012" } });
+  });
+});
+
+describe("public teams and discovery", () => {
+  it("lists public teams and the caller's private teams without identity fields", async () => {
+    const priv = await createTeam(alice, "Private Discovery Lab");
+    const pub = await createTeam(alice, "Open Discovery Lab", {
+      public: true,
+    });
+    const pubTwo = await createTeam(alice, "Open Discovery Lab Two", {
+      public: true,
+    });
+    const companyId = await createCompany(alice.id, "Discovery Company");
+
+    const bobView = await discover(bob);
+    const bobIds = bobView.teams.map((team) => team.id);
+    expect(bobIds).toContain(pub.id);
+    expect(bobIds).toContain(pubTwo.id);
+    expect(bobIds).not.toContain(priv.id);
+    expect(bobIds).not.toContain(companyId);
+
+    const open = bobView.teams.find((team) => team.id === pub.id);
+    expect(open).toMatchObject({ public: true, member: false, role: null });
+    expect(Object.keys(open ?? {}).sort()).toEqual([
+      "createdAt",
+      "id",
+      "logo",
+      "member",
+      "name",
+      "public",
+      "role",
+      "slug",
+    ]);
+
+    const aliceView = await discover(alice);
+    expect(aliceView.teams.find((team) => team.id === priv.id)).toMatchObject({
+      public: false,
+      member: true,
+      role: "owner",
+    });
+    expect(aliceView.teams.find((team) => team.id === pub.id)).toMatchObject({
+      public: true,
+      member: true,
+      role: "owner",
+    });
+
+    const bound = await listUserOrganizationIds(alice.id);
+    expect(bound).not.toContain(pub.id);
+    expect(bound).not.toContain(pubTwo.id);
+  });
+
+  it("searches and paginates the discoverable list", async () => {
+    const query = encodeURIComponent("Open Discovery Lab");
+
+    const first = await discover(bob, `?query=${query}&limit=1&offset=0`);
+    expect(first.teams).toHaveLength(1);
+    expect(first.total).toBe(2);
+
+    const second = await discover(bob, `?query=${query}&limit=1&offset=1`);
+    expect(second.teams).toHaveLength(1);
+    expect(second.teams[0]?.id).not.toBe(first.teams[0]?.id);
+  });
+
+  it("filters the discoverable list by membership", async () => {
+    const team = await createTeam(alice, "Member Filter Lab", {
+      public: true,
+    });
+
+    const nonMembers = await discover(bob, "?member=false");
+    expect(nonMembers.teams.length).toBeGreaterThan(0);
+    expect(nonMembers.teams.every((row) => !row.member)).toBe(true);
+    expect(nonMembers.teams.map((row) => row.id)).toContain(team.id);
+
+    const members = await discover(bob, "?member=true");
+    expect(members.teams.every((row) => row.member)).toBe(true);
+  });
+
+  it("lets the owner publish and unpublish a team", async () => {
+    const team = await createTeam(alice, "Toggle Visibility Lab");
+    expect((await discover(bob)).teams.map((row) => row.id)).not.toContain(
+      team.id,
+    );
+
+    const published = await setPublic(alice, team.id, true);
+    expect(published.status).toBe(200);
+    expect(published.body.organization).toMatchObject({ public: true });
+    expect((await discover(bob)).teams.map((row) => row.id)).toContain(team.id);
+
+    const hidden = await setPublic(alice, team.id, false);
+    expect(hidden.status).toBe(200);
+    expect((await discover(bob)).teams.map((row) => row.id)).not.toContain(
+      team.id,
+    );
+  });
+
+  it("refuses a visibility change from a member, a company or an unknown team", async () => {
+    const team = await createTeam(alice, "Owner Visibility Lab");
+    expect(
+      (await join(bob, await issueToken(alice, team.id))).status,
+    ).toBe(201);
+
+    const member = await setPublic(bob, team.id, true);
+    expect(member.status).toBe(403);
+    expect(member.body).toMatchObject({ error: { code: "ORG_016" } });
+
+    const companyId = await createCompany(alice.id, "Visibility Company");
+    const company = await setPublic(alice, companyId, true);
+    expect(company.status).toBe(403);
+    expect(company.body).toMatchObject({ error: { code: "ORG_012" } });
+
+    const unknown = await setPublic(alice, "missing-team", true);
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ error: { code: "ORG_001" } });
+  });
+
+  it("lets anyone join a public team and refuses private, company or unknown ids", async () => {
+    const pub = await createTeam(alice, "Open Join Lab", { public: true });
+    const joined = await joinPublic(bob, pub.id);
+    expect(joined.status).toBe(201);
+    expect(joined.body.organization).toMatchObject({
+      id: pub.id,
+      role: "member",
+      public: true,
+    });
+
+    const again = await joinPublic(bob, pub.id);
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ error: { code: "ORG_005" } });
+
+    const listed = await discover(bob);
+    expect(listed.teams.find((row) => row.id === pub.id)).toMatchObject({
+      member: true,
+      role: "member",
+    });
+
+    const priv = await createTeam(alice, "Closed Join Lab");
+    const refused = await joinPublic(carol, priv.id);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: "ORG_015" } });
+
+    const companyId = await createCompany(alice.id, "Join Company");
+    const company = await joinPublic(carol, companyId);
+    expect(company.status).toBe(403);
+    expect(company.body).toMatchObject({ error: { code: "ORG_012" } });
+
+    const unknown = await joinPublic(carol, "missing-team");
+    expect(unknown.status).toBe(404);
+    expect(unknown.body).toMatchObject({ error: { code: "ORG_001" } });
+  });
+
+  it("lets an administrator publish a team but never a company", async () => {
+    const team = await createTeam(alice, "Admin Visibility Lab");
+    const published = await api("PATCH", `/api/admin/organizations/${team.id}`, {
+      cookie: superadmin.cookie,
+      body: { public: true },
+    });
+    expect(published.status).toBe(200);
+    expect(published.body).toMatchObject({ organization: { public: true } });
+
+    const companyId = await createCompany(alice.id, "Admin Visibility Company");
+    const refused = await api(
+      "PATCH",
+      `/api/admin/organizations/${companyId}`,
+      { cookie: superadmin.cookie, body: { public: true } },
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: "ORG_012" } });
+  });
+});
+
 describe("application teams flag and bearer scope", () => {
   it("derives the scope from the flag, on the application and its OAuth client", async () => {
     const app = await createTeamsApp("teams-flag-app", true);
@@ -592,7 +888,7 @@ describe("application teams flag and bearer scope", () => {
       "/api/user/organizations",
       { bearer: withScope, body: { name: "Bearer Team" } },
     );
-    expect(created.status).toBe(201);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body.organization).toMatchObject({ team: true, role: "owner" });
 
     const listed = await api("GET", "/api/user/organizations", { bearer: withScope });

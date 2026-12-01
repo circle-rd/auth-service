@@ -8,6 +8,7 @@ import BaseModal from '@/components/ui/BaseModal.vue';
 import InvoicesPanel from '@/components/profile/InvoicesPanel.vue';
 import AutoTopupModal from '@/components/wallet/AutoTopupModal.vue';
 import AutoTopupSummary from '@/components/wallet/AutoTopupSummary.vue';
+import SavedCardPanel from '@/components/wallet/SavedCardPanel.vue';
 import TopupAmountPicker from '@/components/wallet/TopupAmountPicker.vue';
 import WalletBalanceCard from '@/components/wallet/WalletBalanceCard.vue';
 import WalletSpendCard from '@/components/wallet/WalletSpendCard.vue';
@@ -112,6 +113,7 @@ const events = useRealtimeEvents({ 'wallet.changed': () => void refresh() }, { o
 onMounted(async () => {
   const outcome = route.query.topup;
   const autoOutcome = route.query.autotopup;
+  const cardOutcome = route.query.card;
   if (outcome === 'success') {
     toast.success(t('wallet.topup.success'));
   } else if (outcome === 'cancelled') {
@@ -122,9 +124,14 @@ onMounted(async () => {
   } else if (autoOutcome === 'cancelled') {
     toast.info(t('wallet.autoTopup.cancelled'));
   }
-  if (outcome !== undefined || autoOutcome !== undefined) {
+  if (cardOutcome === 'success') {
+    toast.success(t('wallet.card.saved'));
+  } else if (cardOutcome === 'cancelled') {
+    toast.info(t('wallet.card.cancelled'));
+  }
+  if (outcome !== undefined || autoOutcome !== undefined || cardOutcome !== undefined) {
     // Drop the markers so a reload does not replay the message.
-    const { topup: _topup, autotopup: _autotopup, ...rest } = route.query;
+    const { topup: _topup, autotopup: _autotopup, card: _card, ...rest } = route.query;
     await router.replace({ query: rest });
   }
   await Promise.all([refresh(), getTopupOptions().then((o) => { options.value = o; }).catch(() => {
@@ -183,6 +190,8 @@ onUnmounted(() => {
         <div v-else class="h-24 bg-gradient-to-r from-surface-800 via-surface-700 to-surface-800 bg-[length:200%_100%] animate-shimmer rounded-xl" />
       </div>
     </div>
+
+    <SavedCardPanel />
 
     <WalletSpendCard :stats="stats" :loading="loading" />
 

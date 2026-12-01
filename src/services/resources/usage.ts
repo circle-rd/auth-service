@@ -23,6 +23,11 @@ import {
 import { user as userTable } from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import { logger } from "../../logger.js";
+import { sweepResourceGrantRetention } from "./retention.js";
+import {
+  applicationScope,
+  type CallerApplication,
+} from "./application-scope.js";
 import { evaluateResourceAccess } from "./policy.js";
 import { getResource } from "./registry.js";
 import { announceResourceActivity } from "./realtime.js";
@@ -92,7 +97,8 @@ export async function recordAccessEvent(
 
 export interface RecordUsageInput {
   subjectId: string;
-  clientId: string;
+  // The application the request came through; its slug is the client id.
+  caller: CallerApplication;
   resourceId: string;
   resourceUri: string;
   requestId: string;
@@ -102,6 +108,8 @@ export interface RecordUsageInput {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  // The personal gateway key that obtained the decision, when there is one.
+  gatewayKeyId?: string | null;
 }
 
 export interface RecordUsageResult {
@@ -122,7 +130,8 @@ function sameUsageEvent(
 ): boolean {
   return (
     record.subjectId === input.subjectId &&
-    record.clientId === input.clientId &&
+    record.clientId === input.caller.slug &&
+    record.gatewayKeyId === (input.gatewayKeyId ?? null) &&
     record.uri === input.resourceUri &&
     record.requestId === input.requestId &&
     record.usageSource === input.usageSource &&
@@ -176,6 +185,7 @@ export async function recordUsageEvent(
   const access = await evaluateResourceAccess({
     resource,
     subjectId: input.subjectId,
+    scope: applicationScope(input.caller),
   });
   if (access.decision !== "allow") {
     throw ERR.RES_011("Subject has no active access to this resource");
@@ -192,7 +202,7 @@ export async function recordUsageEvent(
       ownerId: resource.ownerId,
       subjectType: "user",
       subjectId: input.subjectId,
-      clientId: input.clientId,
+      clientId: input.caller.slug,
       applicationId: resource.applicationId,
       requestId: input.requestId,
       promptTokens: input.promptTokens,
@@ -200,6 +210,7 @@ export async function recordUsageEvent(
       totalTokens: input.totalTokens,
       costUsd: input.costUsd,
       usageSource: input.usageSource,
+      gatewayKeyId: input.gatewayKeyId ?? null,
     })
     .onConflictDoNothing({
       target: [resourceUsageRecords.resourceId, resourceUsageRecords.requestId],
@@ -553,6 +564,9 @@ export function startResourceMonitoringRetention(): void {
   const run = () => {
     void sweepResourceMonitoringRetention().catch((err: unknown) => {
       logger.warn({ err }, "[res] monitoring retention sweep failed");
+    });
+    void sweepResourceGrantRetention().catch((err: unknown) => {
+      logger.warn({ err }, "[res] grant retention sweep failed");
     });
   };
   run();

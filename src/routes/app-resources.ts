@@ -19,7 +19,10 @@ import {
   assertActiveMember,
   isApplicationAdmin,
 } from "../services/resources/authority.js";
-import { listGrantsForApplication } from "../services/resources/grants.js";
+import {
+  listActiveGrantCounts,
+  listGrantsForApplication,
+} from "../services/resources/grant-views.js";
 import { listModelCandidates } from "../services/resources/model-candidates.js";
 import {
   buildResourceInvitationUrl,
@@ -46,7 +49,11 @@ import {
   USAGE_GROUP_BY,
 } from "../services/resources/usage.js";
 import { RESOURCE_SCHEME_RE } from "../services/resources/uri.js";
-import { RESOURCE_EVENT_DECISIONS } from "../services/resources/types.js";
+import { supportedPermissions } from "../services/resources/schemes.js";
+import {
+  RESOURCE_EVENT_DECISIONS,
+  RESOURCE_PERMISSIONS,
+} from "../services/resources/types.js";
 import {
   sendApplicationAccessEmail,
   sendResourceInvitationEmail,
@@ -128,6 +135,7 @@ const schemePatchSchema = z
 const invitationCreateSchema = z.object({
   email: z.string().trim().email().max(320),
   resourceId: z.string().uuid(),
+  permission: z.enum(RESOURCE_PERMISSIONS).optional(),
   ttlHours: z.number().int().min(1).max(168).optional(),
 });
 
@@ -222,7 +230,17 @@ export async function appResourceRoutes(
       "resources:read",
     );
     if (!userId) return;
-    await reply.send({ resources: await listResourcesForApplication(appId) });
+    const resources = await listResourcesForApplication(appId);
+    const counts = await listActiveGrantCounts(
+      resources.map((resource) => resource.id),
+    );
+    await reply.send({
+      resources: resources.map((resource) => ({
+        ...resource,
+        permissions: supportedPermissions(resource.scheme),
+        grantCount: counts.get(resource.id) ?? 0,
+      })),
+    });
   });
 
   fastify.post("/apps/:appId/resources", async (req, reply) => {
@@ -382,6 +400,7 @@ export async function appResourceRoutes(
       email: body.email,
       resourceId: body.resourceId,
       actorUserId: userId,
+      permission: body.permission,
       ttlHours: body.ttlHours,
     });
     const inviteUrl = buildResourceInvitationUrl(created.token);

@@ -20,7 +20,7 @@ import { db } from "../db/index.js";
 import { userApplications, appRoles, userAppRoles } from "../db/schema.js";
 import { user as userTable, organization, member } from "../db/auth-schema.js";
 import { eq } from "drizzle-orm";
-import { cleanDb } from "./helpers/db.js";
+import { cleanDb, ensureUser } from "./helpers/db.js";
 import { makeAdminSession, makeSuperadminSession } from "./helpers/auth.js";
 import { auth } from "../auth.js";
 
@@ -214,6 +214,7 @@ describe("bulk actions integration", () => {
 
   it("lists one row per user even when they hold several roles", async () => {
     asSuperadmin();
+    await ensureUser("superadmin-1", "superadmin");
     const createRes = await appsApp.inject({
       method: "POST",
       url: "/",

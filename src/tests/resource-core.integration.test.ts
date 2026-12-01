@@ -23,17 +23,17 @@ import {
 } from "../services/resources/scheme-service.js";
 import {
   createResource,
-  disableResource,
   getResource,
-  removeResource,
+  markResourceInvalidated,
 } from "../services/resources/registry.js";
+import { removeResource } from "../services/resources/resource-deletion.js";
 import { completeResourceValidation } from "../services/resources/validation.js";
 import { canManageGrants } from "../services/resources/authority.js";
 import { resolveAudience } from "../services/resources/audience.js";
 import { authorize } from "../services/resources/policy.js";
+import { resolveGrantsForSubject } from "../services/resources/grant-resolution.js";
 import {
   createResourceGrant,
-  resolveGrantsForSubject,
 } from "../services/resources/grants.js";
 import { listAccessibleResources } from "../services/resources/access.js";
 import {
@@ -62,7 +62,14 @@ import {
   userRoom,
   type DomainEvent,
 } from "../services/event-bus.js";
+import { config } from "../config.js";
 import { cleanDb } from "./helpers/db.js";
+
+const AUDIENCE = config.betterAuth.url;
+
+function callerA(seedData: { appAId: string }) {
+  return { id: seedData.appAId, slug: "app-a" };
+}
 
 interface Seed {
   appAId: string;
@@ -87,6 +94,7 @@ async function seedUser(
     name: id,
     email: `${id}@example.com`,
     emailVerified: true,
+    username: id,
     role,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -255,9 +263,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toEqual({ decision: "deny", reason: "not_validated" });
 
@@ -271,9 +279,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", accessKind: "owner" });
   });
@@ -283,7 +291,7 @@ describe("generic resource core", () => {
     const resource = await createResource({
       applicationId: seedData.appAId,
       scheme: "llm",
-      locator: "app-a/bmz/qwen3",
+      locator: "u-app-admin/qwen3",
       displayName: "Qwen 3",
       ownerType: "user",
       ownerId: seedData.appAdminId,
@@ -291,7 +299,7 @@ describe("generic resource core", () => {
     expect(resource.status).toBe("pending_validation");
     expect(resource.ownerType).toBe("user");
     expect(resource.ownerId).toBe(seedData.appAdminId);
-    expect(resource.uri).toBe("llm://app-a/bmz/qwen3");
+    expect(resource.uri).toBe("llm://u-app-admin/qwen3");
   });
 
   it("lets a regular member declare a personal gateway resource, pending until checked", async () => {
@@ -299,12 +307,26 @@ describe("generic resource core", () => {
     const resource = await createResource({
       applicationId: seedData.appAId,
       scheme: "llm",
-      locator: "app-a/bmz/qwen3",
+      locator: "u-member/qwen3",
       displayName: "Qwen 3",
       ownerType: "user",
       ownerId: seedData.memberId,
     });
     expect(resource.status).toBe("pending_validation");
+    // The namespace follows the owner: neither the application's slug nor
+    // another user's namespace is theirs to declare in.
+    for (const locator of ["app-a/qwen3", "u-owner/qwen3"]) {
+      await expect(
+        createResource({
+          applicationId: seedData.appAId,
+          scheme: "llm",
+          locator,
+          displayName: "Qwen 3",
+          ownerType: "user",
+          ownerId: seedData.memberId,
+        }),
+      ).rejects.toMatchObject({ code: "RES_005" });
+    }
   });
 
   it("refuses a grant from an owner to themselves", async () => {
@@ -344,9 +366,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.memberId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", accessKind: "grant" });
   });
@@ -429,7 +451,7 @@ describe("generic resource core", () => {
       deleteApplicationScheme(seedData.appAId, "llm"),
     ).rejects.toMatchObject({ code: "RES_004" });
 
-    await disableResource(resource.id, seedData.ownerId);
+    await markResourceInvalidated(resource.id, "withdrawn");
     await deleteApplicationScheme(seedData.appAId, "gine");
     const catalog = await listApplicationSchemeCatalog(seedData.appAId);
     expect(catalog.map((entry) => entry.scheme)).not.toContain("gine");
@@ -441,9 +463,9 @@ describe("generic resource core", () => {
     const decide = () =>
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       });
     await expect(decide()).resolves.toMatchObject({ decision: "allow" });
 
@@ -481,17 +503,16 @@ describe("generic resource core", () => {
     ).rejects.toMatchObject({ code: "RES_002" });
     await expect(
       removeResource(pending.id, seedData.ownerId),
-    ).resolves.toMatchObject({ removed: true });
+    ).resolves.toMatchObject({ id: pending.id });
     await expect(getResource(pending.id)).rejects.toMatchObject({
       code: "RES_002",
     });
 
+    // A validated resource is deleted too, not disabled and kept.
     const validated = await validatedResource(seedData);
-    const result = await removeResource(validated.id, seedData.ownerId);
-    expect(result.removed).toBe(false);
-    expect(result.resource.status).toBe("disabled");
-    await expect(getResource(validated.id)).resolves.toMatchObject({
-      status: "disabled",
+    await removeResource(validated.id, seedData.ownerId);
+    await expect(getResource(validated.id)).rejects.toMatchObject({
+      code: "RES_002",
     });
   });
 
@@ -533,9 +554,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.memberId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toEqual({ decision: "deny", reason: "no_grant" });
 
@@ -548,9 +569,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.memberId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", accessKind: "grant" });
 
@@ -566,9 +587,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.orgUserId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: shared.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", grantSubjectType: "organization" });
 
@@ -581,9 +602,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.planUserId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: shared.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", grantSubjectType: "plan" });
 
@@ -596,17 +617,17 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: "everyone-user",
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: shared.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", grantSubjectType: "everyone" });
 
     const outsider = await authorize({
       subjectId: seedData.outsiderId,
-      clientId: "client",
+      caller: callerA(seedData),
       resourceUri: shared.uri,
-      audience: "https://auth.example",
+      audience: AUDIENCE,
     });
     expect(outsider).toEqual({ decision: "deny", reason: "no_membership" });
   });
@@ -617,9 +638,9 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.adminId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "deny" });
     for (const subject of [
@@ -677,14 +698,14 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.memberId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toMatchObject({ decision: "allow", accessKind: "grant" });
   });
 
-  it("does not let a standard owner grant to a non-member or a group", async () => {
+  it("lets a standard owner grant a personal resource to any account, never to a group", async () => {
     const seedData = await seed();
     const resource = await validatedResource(seedData);
     await expect(
@@ -694,7 +715,10 @@ describe("generic resource core", () => {
         subjectId: seedData.outsiderId,
         actorUserId: seedData.ownerId,
       }),
-    ).rejects.toMatchObject({ code: "RES_004" });
+    ).resolves.toMatchObject({
+      subjectType: "user",
+      subjectId: seedData.outsiderId,
+    });
     await expect(
       createResourceGrant({
         resourceId: resource.id,
@@ -745,25 +769,25 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toEqual({ decision: "deny", reason: "scheme_disabled" });
 
     await enableSchemeForApplication(seedData.appAId, "gine");
-    await disableResource(resource.id, seedData.ownerId);
+    await markResourceInvalidated(resource.id, "withdrawn");
     await expect(
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
     ).resolves.toEqual({ decision: "deny", reason: "disabled" });
   });
 
-  it("denies when the resource application turns sharing off", async () => {
+  it("denies when the application turns sharing off", async () => {
     const seedData = await seed();
     const resource = await validatedResource(seedData);
     await db
@@ -774,11 +798,11 @@ describe("generic resource core", () => {
     await expect(
       authorize({
         subjectId: seedData.ownerId,
-        clientId: "client",
+        caller: callerA(seedData),
         resourceUri: resource.uri,
-        audience: "https://auth.example",
+        audience: AUDIENCE,
       }),
-    ).resolves.toEqual({ decision: "deny", reason: "sharing_disabled" });
+    ).resolves.toEqual({ decision: "deny", reason: "invalid_client" });
     await expect(
       listAccessibleResources({ subjectId: seedData.ownerId }),
     ).resolves.toEqual([]);
@@ -863,7 +887,7 @@ describe("generic resource core", () => {
       });
     }
 
-    const entitlements = await listGatewayEntitlements(seedData.ownerId);
+    const entitlements = await listGatewayEntitlements(seedData.ownerId, callerA(seedData));
     expect(entitlements.models).toEqual(["gpt-x"]);
     // LiteLLM's object_permission.agents expects agent ids, not display names.
     expect(entitlements.agents).toEqual(["agent-1"]);
@@ -883,10 +907,10 @@ describe("generic resource core", () => {
     const seedData = await seed();
     await db.insert(gatewayObjects).values({
       kind: "model",
-      litellmId: "gpt-x",
-      objectName: "gpt-x",
+      litellmId: "u-owner/gpt-x",
+      objectName: "u-owner/gpt-x",
       parentName: "",
-      displayName: "gpt-x",
+      displayName: "u-owner/gpt-x",
     });
     const claim = (overrides: {
       ownerType: "user" | "application";
@@ -902,7 +926,7 @@ describe("generic resource core", () => {
     const memberClaim = await claim({
       ownerType: "user",
       ownerId: seedData.ownerId,
-      locator: "app-a/gpt-x",
+      locator: "u-owner/gpt-x",
     });
     expect(memberClaim.status).toBe("pending_validation");
     await expect(
@@ -913,11 +937,16 @@ describe("generic resource core", () => {
       }),
     ).rejects.toMatchObject({ code: "RES_005" });
     await expect(
-      listGatewayEntitlements(seedData.ownerId),
+      listGatewayEntitlements(seedData.ownerId, callerA(seedData)),
     ).resolves.toMatchObject({ models: [], resources: [] });
   });
 
   it("parses inventory targets from resource locators", () => {
+    expect(gatewayTargetForResource("llm", "u-alice/qwen")).toEqual({
+      kind: "model",
+      name: "u-alice/qwen",
+      parentName: "",
+    });
     expect(gatewayTargetForResource("llm", "acme/gpt-x")).toEqual({
       kind: "model",
       name: "gpt-x",
@@ -1065,7 +1094,7 @@ describe("generic resource core", () => {
     try {
       const event = {
         subjectId: seedData.memberId,
-        clientId: "client-1",
+        caller: callerA(seedData),
         resourceId: resource.id,
         resourceUri: resource.uri,
         requestId: "b".repeat(64),
@@ -1104,7 +1133,7 @@ describe("generic resource core", () => {
     });
     const event = {
       subjectId: seedData.memberId,
-      clientId: "client-1",
+      caller: callerA(seedData),
       resourceId: resource.id,
       resourceUri: resource.uri,
       requestId: "a".repeat(64),

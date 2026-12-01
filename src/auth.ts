@@ -1,3 +1,4 @@
+import { deleteGrantsNamingSubject } from "./services/resources/resource-deletion.js";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import {
@@ -594,6 +595,22 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
+      cardVerified: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+      },
+      cardVerifiedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      cardVerificationMethod: {
+        type: "string",
+        required: false,
+        input: false,
+      },
       // Internal routing flag, never part of a session response.
       autoEnrollEligible: {
         type: "boolean",
@@ -953,6 +970,14 @@ export const auth = betterAuth({
               required: false,
               input: false,
             },
+            // Public teams are discoverable and auto-joinable. Written only by
+            // the controlled team routes and the admin organization update.
+            isPublic: {
+              type: "boolean",
+              defaultValue: false,
+              required: false,
+              input: false,
+            },
           },
         },
       },
@@ -997,11 +1022,13 @@ export const auth = betterAuth({
               ? [ADMIN_ROOM, orgRoom(organization.id)]
               : [ADMIN_ROOM],
           ),
-        afterDeleteOrganization: async ({ organization }) =>
+        afterDeleteOrganization: async ({ organization }) => {
+          await deleteGrantsNamingSubject("organization", organization.id);
           publishEvent("organization.changed", [
             ADMIN_ROOM,
             orgRoom(organization.id),
-          ]),
+          ]);
+        },
         afterAddMember: async ({ organization, user }) =>
           publishEvent("organization.changed", [
             ADMIN_ROOM,
@@ -1049,6 +1076,9 @@ export const auth = betterAuth({
       defaultRole: "user",
       roles: {
         user: role({}),
+        // Developers hold no administration permission: the role only marks
+        // ownership of their own applications, enforced by the owner routes.
+        developer: role({}),
         // Admins can list/get/create users and manage sessions, but CANNOT set roles
         // or change passwords via the native BetterAuth admin API. Those operations
         // go through our custom routes which enforce the role hierarchy.
@@ -1199,6 +1229,8 @@ export const auth = betterAuth({
             boolean | null | undefined,
           ageVerified: (user as Record<string, unknown>).ageVerified as
             boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1283,6 +1315,8 @@ export const auth = betterAuth({
             boolean | null | undefined,
           ageVerified: (user as Record<string, unknown>).ageVerified as
             boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1357,6 +1391,8 @@ export const auth = betterAuth({
             phoneVerified: (user as Record<string, unknown>).phoneVerified as
               boolean | null | undefined,
             ageVerified: (user as Record<string, unknown>).ageVerified as
+              boolean | null | undefined,
+            cardVerified: (user as Record<string, unknown>).cardVerified as
               boolean | null | undefined,
             updatedAt: (user as Record<string, unknown>).updatedAt as
               Date | null | undefined,

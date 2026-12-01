@@ -4,6 +4,145 @@ All notable changes to auth-service are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking
+
+- **Application-scoped resources.** An application sees and uses only the resources it owns
+  or that were shared with it; no application can list everything a user owns. The database
+  baseline `drizzle/0000_initial_schema.sql` is regenerated: existing databases are reset.
+- `POST /api/internal/resources/authorize` and `/resources/accessible` take the calling
+  application from the machine token. `clientId` is no longer read from the body; an optional
+  `actorClientId` is kept for audit only. Denials gain `invalid_client`, `invalid_audience`,
+  `not_in_scope` and `insufficient_permission`.
+- Bearer user tokens are confined to the application they were issued to on every
+  `/api/user/*` resource route; the web session keeps its global view.
+- `POST /api/internal/gateway/entitlements` takes `{ token }` and derives the person and the
+  application itself (the `userId` route is gone). Answers carry a signed `decisionId`
+  (`GATEWAY_DECISION_TTL_S`, default 60 s). `POST /api/internal/gateway/usage` takes
+  `decisionId` and `startedAt` instead of `subjectId` and `clientId` (`400 RES_016`).
+- LiteLLM resources live in a namespace that follows the owner: `u-<username>` for a user,
+  the application slug otherwise. Application slugs can no longer start with `u-`, and the
+  first locator segment accepts 65 characters. A username cannot change while the account
+  owns resources in its namespace (`409 RES_018`); `preferred_username` no longer falls back
+  to the email or the first name.
+- `DELETE /api/user/resources/:resourceId` always deletes (`409 RES_019` while the relay
+  serves the model); resources are no longer disabled. Grants are cleaned up with their
+  resource, user, organisation or application.
+
+### Removed
+
+- SaaS instance provisioning moved to the private `auth-tenant` service. Removed
+  `POST /api/internal/landing/saas`, `src/services/saas/`, `deploy/provisioner/`, the
+  `SAAS_*` environment variables and the `PROV_001`–`PROV_004` error codes. The landing
+  now authenticates as a standard OAuth `client_credentials` client and calls
+  `auth-tenant` directly; auth-service only issues the `tenants:provision` machine scope
+  for the tenant-provisioning protected resource.
+
+### Added
+
+- Team deletion. `DELETE /api/user/organizations/:id` deletes a team and every grant naming
+  it. Allowed for a platform admin, a superadmin or the team owner; companies stay on the admin
+  surface. Active organization sessions are cleared.
+- Saved payment card. `GET /api/user/billing/payment-method` returns the single card on file
+  (brand, last four digits, expiry) and `POST /api/user/billing/payment-method/checkout`
+  validates a new one through a Stripe setup-mode Checkout, without charge. The Profile credit
+  tab shows the card. Stripe must send `payment_method.detached` to the webhook endpoint.
+- Account deletion. `POST /api/user/account/delete` deletes the caller's account after
+  re-authentication (password, and a TOTP code when two-factor is enabled). Personal data,
+  sessions, applications, resources and sole-owned organizations are deleted; invoices, wallet
+  transactions and usage records are kept under an anonymous tombstone for accounting. The Profile
+  account tab exposes the action. The database baseline `drizzle/0000_initial_schema.sql` is
+  regenerated (`billing_payment_methods`).
+- Platform role `developer`, between `admin` and `user`. It grants no administration
+  permission; admins assign it through `PATCH /api/admin/users/:id`.
+- Application demo mode: `applications.demo_mode` (default `true`, existing applications
+  included) and `applications.created_by`. Applications are created in demo mode; only an
+  administrator switches an application to production with `PATCH /api/admin/applications/:id`
+  (`demoMode`). A demo application shows a `DEMO MODE` banner on its built-in and custom auth
+  pages and on every e-mail; `GET /api/app-config` reports `demoMode`.
+- Admins can create a `developer` account directly (`role` on `POST /api/admin/users`),
+  alongside `PATCH /api/admin/users/:id`.
+- Owner-scoped developer API (`/api/developer/applications`): list, read, create, rename,
+  update and delete only the applications the caller owns. A developer-created application
+  attaches its creator alone; system, billing, protected-resource and demo/production fields
+  stay administrator settings. `DELETE` was extracted into `services/applications/delete.ts`
+  so the admin and developer surfaces share one implementation.
+- Card verification on the user profile (`cardVerified`, `cardVerifiedAt`,
+  `cardVerificationMethod`) and the signed onboarding callback
+  `POST /api/internal/landing/users/:id/verifications`. A verified card grants `developer`
+  while preserving existing roles; the route is HMAC-authenticated with a timestamp and
+  fails closed when `LANDING_INTERNAL_SECRET` is unset. No Stripe key or billing logic is
+  added to auth-service.
+- Optional MCP server (`MCP_ENABLED`, default `false`): stateless Streamable HTTP at
+  `/mcp`, OAuth-protected with a JWT carrying `mcp:invoke` and `applications:write`
+  for the MCP resource, and restricted to `developer`, `admin` or `superadmin` roles.
+  RFC 9728 metadata at `/.well-known/oauth-protected-resource`. Tools create and manage
+  applications, return language-specific configuration for `@circle-rd/auth-ai`
+  (TypeScript), `auth-ai` (Python) and `auth-ai` (Rust), and never persist or re-expose
+  a client secret. Application creation was extracted into
+  `services/applications/create.ts`, shared with the admin and developer routes.
+- Shared-ingress deployment mode for `deploy/deploy.sh`: `--shared-traefik`,
+  `--shared-network`, an external `${SHARED_NETWORK:-circle-saas}` network and
+  `INSTANCE_NAME`-prefixed Traefik routers, so a stack can share the platform ingress
+  instead of binding ports 80/443.
+- Personal gateway keys: opaque `cgk_` consumer credentials issued by
+  auth-service (`GET`/`POST`/`DELETE /api/user/gateway-keys`), resolved by the
+  LiteLLM hook on every request through
+  `POST /api/internal/gateway/personal-keys/entitlements`. A key is bound to
+  `(user, application, pool)`; `organizationId: null` reaches the user's full
+  entitlements and a set organization narrows them to that organization's
+  grants. Decisions carry an optional `key`, and usage records store
+  `gateway_key_id`. New codes `KEY_001`–`KEY_005`; configuration
+  `PERSONAL_GATEWAY_KEYS_ENABLED` (default `true`) and
+  `PERSONAL_GATEWAY_KEYS_MAX_PER_USER` (default `20`). The database baseline is
+  regenerated; existing databases are reset.
+- Production deployment bundle `deploy/deploy.sh` with a single-host
+  `deploy/compose.yml`: Traefik and Let's Encrypt, auth-service, PostgreSQL,
+  Redis, and optional LiteLLM (`--litellm`) and reverse-relay
+  (`--resource-sharing --relay`). It derives `auth.<domain>`, `llm.<domain>`
+  and `relay.<domain>`, generates the stack secrets into `.env`, and preserves
+  existing `.env` values on redeploy.
+- Grant `permission` (`read` default, `write` covers `read`) on grants, invitations,
+  `accessible-resources` and `authorize`; `PATCH …/grants/:grantId`; per-scheme supported
+  levels (`400 RES_014`, `409 RES_015`); webhook event `resource.grant.updated`.
+- `application` grant subject and `POST /api/user/resource-shares` for bulk sharing.
+- `DELETE …/grants/:grantId?permanent=true` (`409 RES_020`), webhook event `resource.deleted`
+  and a retention sweep (`RESOURCE_GRANT_RETENTION_DAYS`, default 90).
+- System application `catalogue` that owns the models declared by the relay.
+- Console: permission levels, application sharing, permanent deletion of grants and resources.
+- Application option `autoShareRelayModels` (column `applications.auto_share_relay_models`,
+  baseline regenerated): a relay model gets a `read` grant for each opted-in application when
+  it is first declared, created on behalf of its owner, who can revoke it. Models declared
+  earlier are not shared retroactively. It requires resource sharing (`400 APP_001`).
+- Console: an owner can share a personal resource with an application they belong to.
+- A personal resource owner shares it with any existing account by e-mail; access
+  still requires membership of the application the recipient calls through.
+- Team members: any member of a team lists it with
+  `GET /api/user/organizations/:id/members` (`username`, `displayName`, `role`,
+  `joinedAt`; never an e-mail or a user id). Grant views add `subjectUsername`,
+  the account-wide pseudo, alongside the existing `subjectLabel`.
+- The LiteLLM mirror keeps the hardware the relay publishes in `model_info.hardware`
+  (validated, bounded and cleaned of control characters; a malformed value is logged and
+  dropped). `GET /api/user/resources` returns it as `hardware` to the owner only.
+- A user token of any application lists, shares (`POST /api/user/resource-shares`) and
+  deletes the user's own relay models, which live in the `catalogue` application. Every
+  other route stays confined to the application of the token.
+- Public teams: `organization.is_public` (default `false`, never set on a company). The new
+  `GET /api/user/organizations/discover` lists public teams plus the caller's private teams
+  with a safe projection and pagination; `PATCH /api/user/organizations/:id` changes the
+  visibility (owner only) and `POST /api/user/organizations/:id/join` joins a public team
+  directly. Team creation accepts `public`, and admin listing/updates carry `public`.
+  `ORG_012` refuses a public company and `ORG_015` refuses joining a non-public team;
+  `ORG_016` refuses a visibility change from a non-owner. Discovery accepts a `member`
+  filter (`true`/`false`) so a client can page only public teams it has not joined. The
+  organization selection used by login still ignores every team.
+
+### Fixed
+
+- Console: creating an organisation, plan, application or everyone grant from the resource
+  grant dialog failed with a validation error because the form sent `subjectEmail: null`.
+
 ## [0.3.0] - 2026-11-22
 
 ### Added
@@ -35,6 +174,13 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Fixed
 
+- The resource lists (`GET /api/user/resources`, `GET /api/user/apps/:appId/resources`) return
+  `permissions`, so the sharing dialogs offer the read and write levels; the application list
+  also returns `grantCount`.
+- Declaring a gateway model from the catalogue no longer fails with a 400. Model candidates
+  carry an `ownership`: a `u-<username>` model is declared as the user's, any other model as
+  an application-owned resource (administrators only), and the catalogue lists both. The
+  creation form shows the server error for LLM resources.
 - The OAuth client's scopes follow the application's Resource sharing flag when the flag
   changes, and at creation. Before, only an explicit `allowedScopes` update was mirrored to the
   OAuth client, so toggling the flag alone could leave the client without the scope.

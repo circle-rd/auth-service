@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type Stripe from "stripe";
 import { stripe } from "../services/stripe.js";
+import { stripeIdOf } from "../services/stripe-ids.js";
 import { config } from "../config.js";
 import { ERR } from "../errors.js";
 import { db } from "../db/index.js";
@@ -16,6 +17,12 @@ import {
   type WebhookLog,
 } from "../services/billing/webhooks.js";
 import { cacheStripeInvoice } from "../services/billing/invoices.js";
+import { isDeletedStripeCustomer } from "../services/account-deletion/stripe.js";
+import {
+  CARD_VALIDATION_PURPOSE,
+  completeCardValidation,
+  forgetSavedCard,
+} from "../services/billing/payment-methods.js";
 
 export async function stripeWebhookRoutes(
   fastify: FastifyInstance,
@@ -106,6 +113,18 @@ export async function stripeWebhookRoutes(
     }
 
     try {
+      const customerId = stripeIdOf(
+        (event.data.object as { customer?: string | { id: string } | null })
+          .customer,
+      );
+      if (customerId && (await isDeletedStripeCustomer(customerId))) {
+        log.debug(
+          { type: event.type },
+          "stripe-webhook: event for a deleted account ignored",
+        );
+        return reply.send({ received: true });
+      }
+
       // Every invoice event refreshes the read cache, whatever it does to the
       // entitlement below (a wallet top-up invoice has no subscription at all).
       if (event.type.startsWith("invoice.")) {
@@ -133,11 +152,21 @@ export async function stripeWebhookRoutes(
           const session = event.data.object as Stripe.Checkout.Session;
           if (session.mode === "subscription") {
             await completeSubscriptionCheckout(session, log);
+          } else if (
+            session.mode === "setup" &&
+            session.metadata?.purpose === CARD_VALIDATION_PURPOSE
+          ) {
+            await completeCardValidation(session);
           } else {
             await handleWalletStripeEvent(event);
           }
           break;
         }
+
+        case "payment_method.detached":
+          await forgetSavedCard((event.data.object as Stripe.PaymentMethod).id);
+          await handleWalletStripeEvent(event);
+          break;
 
         case "invoice.paid":
         case "invoice.payment_succeeded":

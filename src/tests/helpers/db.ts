@@ -9,6 +9,7 @@
  */
 import { db } from "../../db/index.js";
 import { sql } from "drizzle-orm";
+import { user as userTable } from "../../db/auth-schema.js";
 
 /**
  * Truncate all tables in the correct dependency order.
@@ -45,6 +46,7 @@ export async function cleanDb(): Promise<void> {
       billing_usage_periods,
       stripe_invoices,
       billing_customers,
+      billing_payment_methods,
       wallet_account_events,
       wallet_transactions,
       wallet_accounts,
@@ -74,4 +76,24 @@ export async function cleanDb(): Promise<void> {
       "user"
     RESTART IDENTITY CASCADE`,
   );
+}
+
+/**
+ * Writes the user row behind a mocked session. `applications.created_by`
+ * references the user table, and a real session's caller always has such a row.
+ */
+export async function ensureUser(id: string, role: string): Promise<void> {
+  const now = new Date();
+  await db
+    .insert(userTable)
+    .values({
+      id,
+      name: id,
+      email: `${id}@example.com`,
+      emailVerified: true,
+      role,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing();
 }

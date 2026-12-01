@@ -7,8 +7,10 @@ import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { gatewayObjects } from "../db/gateway-schema.js";
 import { linkResourceToGatewayObject } from "../services/gateway-inventory.js";
+import { listHardwareForResources } from "../services/gateway-hardware.js";
 import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.js";
 import { syncGatewayInventory } from "../services/gateway-inventory-mirror.js";
+import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
 import { getEventBus, setEventBus, MemoryEventBus, type DomainEvent } from "../services/event-bus.js";
 import { applications } from "../db/schema.js";
 import { resources } from "../db/resource-schema.js";
@@ -67,6 +69,7 @@ describe("gateway inventory sync", () => {
                   created_by: "bmz",
                   client_id: "bmz",
                   tags: ["text", "tools"],
+                  max_input_tokens: 262144,
                   supports_function_calling: true,
                 },
               },
@@ -111,14 +114,90 @@ describe("gateway inventory sync", () => {
       createdBy: "bmz",
       clientId: "bmz",
       tags: ["text", "tools"],
+      contextLength: 262144,
       supports: { functionCalling: true },
     });
     const native = rows.find((row) => row.objectName === "claude-x");
     expect(native?.metadata).toMatchObject({ createdBy: "alice" });
+    expect(native?.metadata).not.toHaveProperty("contextLength");
     const router = rows.find((row) => row.objectName === "smart-router");
     expect(router?.metadata).toMatchObject({ createdBy: "bmz", router: true });
     expect(managed?.metadata).toMatchObject({ router: false });
     expect(rows.every((row) => row.isActive)).toBe(true);
+  });
+
+  it("merges model facts and preserves them across an inventory sync", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models")) return json({ data: [{ id: "u-a/x" }] });
+        if (url.endsWith("/model/info")) {
+          return json({
+            data: [
+              {
+                model_name: "u-a/x",
+                model_info: {
+                  mode: "chat",
+                  input_cost_per_token: 0.000001,
+                  output_cost_per_token: 0.000002,
+                },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    await applyGatewayModelFacts(
+      {
+        generatedAt: "2026-11-30T10:00:00.000Z",
+        facts: [
+          {
+            model: "u-a/x",
+            qualityTier: 3,
+            speedTier: "fast",
+            updatedAt: "2026-11-30T09:59:30.000Z",
+          },
+        ],
+      },
+      new Date("2026-11-30T10:00:00.000Z"),
+    );
+    await syncGatewayInventory();
+
+    const [row] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "u-a/x"));
+    expect(row?.metadata).toMatchObject({
+      mode: "chat",
+      modelFacts: {
+        qualityTier: 3,
+        speedTier: "fast",
+        updatedAt: "2026-11-30T09:59:30.000Z",
+      },
+      pricing: { free: false },
+    });
+
+    await applyGatewayModelFacts(
+      {
+        generatedAt: "2026-11-30T10:01:00.000Z",
+        facts: [
+          {
+            model: "u-a/x",
+            qualityTier: 1,
+            speedTier: "slow",
+            updatedAt: "2026-11-30T09:00:00.000Z",
+          },
+        ],
+      },
+      new Date("2026-11-30T10:01:00.000Z"),
+    );
+    const [after] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "u-a/x"));
+    expect(after?.metadata).toMatchObject({ modelFacts: { qualityTier: 3 } });
   });
 
   it("marks objects missing from the latest inventory disabled", async () => {
@@ -164,6 +243,88 @@ describe("gateway inventory sync", () => {
     const rows = await db.select().from(gatewayObjects);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.isActive).toBe(true);
+  });
+
+  it("keeps a known tariff, marked stale, when /model/info fails, and defaults new models to free", async () => {
+    let detailsFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models"))
+          return json({ data: [{ id: "priced-x" }, { id: "new-x" }] });
+        if (url.endsWith("/model/info")) {
+          if (detailsFail) return new Response("boom", { status: 500 });
+          return json({
+            data: [
+              {
+                model_name: "priced-x",
+                litellm_params: { model: "openai/priced-x" },
+                model_info: {
+                  mode: "chat",
+                  input_cost_per_token: 0.000001,
+                  output_cost_per_token: 0.000002,
+                },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    detailsFail = true;
+    await syncGatewayInventory();
+
+    const rows = await db
+      .select({ litellmId: gatewayObjects.litellmId, metadata: gatewayObjects.metadata })
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.kind, "model"));
+    const pricing = Object.fromEntries(rows.map((row) => [row.litellmId, row.metadata.pricing]));
+    expect(pricing["priced-x"]).toEqual({
+      free: false,
+      inputPerToken: 0.000001,
+      outputPerToken: 0.000002,
+      source: "litellm",
+      stale: true,
+    });
+    expect(pricing["new-x"]).toEqual({
+      free: true,
+      inputPerToken: 0,
+      outputPerToken: 0,
+      source: "default-free",
+      stale: true,
+    });
+  });
+
+  it("preserves a known context length while /model/info is unavailable", async () => {
+    let detailsFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/v1/models")) return json({ data: [{ id: "long-x" }] });
+        if (url.endsWith("/model/info")) {
+          if (detailsFail) return new Response("boom", { status: 500 });
+          return json({
+            data: [
+              {
+                model_name: "long-x",
+                model_info: { max_input_tokens: 262144 },
+              },
+            ],
+          });
+        }
+        return json([]);
+      }),
+    );
+    await syncGatewayInventory();
+    detailsFail = true;
+    await syncGatewayInventory();
+
+    const [row] = await db
+      .select()
+      .from(gatewayObjects)
+      .where(eq(gatewayObjects.objectName, "long-x"));
+    expect(row?.metadata).toMatchObject({ contextLength: 262144 });
   });
 
   it("reports a change only when the active models moved", async () => {
@@ -218,6 +379,83 @@ describe("gateway inventory sync", () => {
     } finally {
       setEventBus(previous);
     }
+  });
+
+  describe("agent hardware", () => {
+    const spark = {
+      kind: "dgx-spark",
+      product: " NVIDIA DGX Spark\u0007 ",
+      vendor: "NVIDIA",
+      gpus: ["NVIDIA GB10"],
+      memoryMb: 122880,
+      cpuArch: "aarch64",
+      cpuCores: 20,
+    };
+
+    function stubGateway(modelInfo: Record<string, unknown>): void {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url.endsWith("/v1/models")) return json({ data: [{ id: "u-bmz/qwen" }] });
+          if (url.endsWith("/model/info")) {
+            return json({
+              data: [{ model_name: "u-bmz/qwen", model_info: { managed_by: "reverse-relay", ...modelInfo } }],
+            });
+          }
+          return json([]);
+        }),
+      );
+    }
+
+    async function seedLinkedResource(): Promise<string> {
+      await syncBuiltinSchemes();
+      const [app] = await db
+        .insert(applications)
+        .values({ name: "Catalogue", slug: "catalogue", resourceSharingEnabled: true })
+        .returning({ id: applications.id });
+      const [resource] = await db
+        .insert(resources)
+        .values({
+          applicationId: app!.id,
+          scheme: "llm",
+          locator: "u-bmz/qwen",
+          uri: "llm://u-bmz/qwen",
+          displayName: "u-bmz/qwen",
+          ownerType: "user",
+          ownerId: "owner",
+          status: "validated",
+        })
+        .returning({ id: resources.id, scheme: resources.scheme, locator: resources.locator });
+      await linkResourceToGatewayObject(resource!);
+      return resource!.id;
+    }
+
+    it("mirrors the distinct hardware of a model, cleaned of control characters", async () => {
+      stubGateway({ hardware: [spark, spark, { ...spark, cpuCores: 8 }] });
+      await syncGatewayInventory();
+      const [row] = await db.select().from(gatewayObjects).where(eq(gatewayObjects.objectName, "u-bmz/qwen"));
+      const hardware = (row?.metadata as { hardware: Array<{ product: string; cpuCores: number }> }).hardware;
+      expect(hardware.map((entry) => entry.cpuCores)).toEqual([20, 8]);
+      expect(hardware[0]?.product).toBe("NVIDIA DGX Spark");
+    });
+
+    it("drops a malformed hardware value and still mirrors the model", async () => {
+      stubGateway({ hardware: [{ ...spark, gpus: new Array(9).fill("GPU") }] });
+      await syncGatewayInventory();
+      const [row] = await db.select().from(gatewayObjects).where(eq(gatewayObjects.objectName, "u-bmz/qwen"));
+      expect(row?.isActive).toBe(true);
+      expect(row?.metadata).not.toHaveProperty("hardware");
+    });
+
+    it("serves the hardware of a linked resource while its model is active", async () => {
+      stubGateway({ hardware: [spark] });
+      await syncGatewayInventory();
+      const resourceId = await seedLinkedResource();
+      const found = await listHardwareForResources([resourceId]);
+      expect(found.get(resourceId)).toHaveLength(1);
+      await db.update(gatewayObjects).set({ isActive: false });
+      expect((await listHardwareForResources([resourceId])).size).toBe(0);
+    });
   });
 
   describe("linking models by locator projection", () => {

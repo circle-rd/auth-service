@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { applications } from "../../db/schema.js";
@@ -28,6 +28,7 @@ import {
   assertMaySetSystemFlag,
   metadataSchema,
   withResourceWebhookSecret,
+  withoutResourceWebhookSecret,
 } from "./application-fields.js";
 import {
   assertOauthClientSettings,
@@ -48,6 +49,8 @@ const updateAppSchema = createAppSchema
   .extend({
     isActive: z.boolean().optional(),
     isSystem: z.boolean().optional(),
+    // Demo to production switch: administrators only (this route is admin-gated).
+    demoMode: z.boolean().optional(),
     requirePKCE: z.boolean().optional(),
     tokenEndpointAuthMethod: z
       .enum(["client_secret_basic", "client_secret_post"])
@@ -58,6 +61,7 @@ const updateAppSchema = createAppSchema
     billingMode: z.enum(["none", "delegated"]).optional(),
     resourceSharingEnabled: z.boolean().optional(),
     teamsEnabled: z.boolean().optional(),
+    autoShareRelayModels: z.boolean().optional(),
     allowedScopes: z.array(z.string()).optional(),
     redirectUris: z.array(z.string().url()).optional(),
     enableEndSession: z.boolean().optional(),
@@ -67,14 +71,43 @@ const updateAppSchema = createAppSchema
     metadata: metadataSchema.optional(),
   });
 
+export interface ApplicationUpdateOptions {
+  /** Developer surface: ownership is checked and privileged fields are refused. */
+  ownerScoped?: boolean;
+  authorizeApp?: (req: FastifyRequest, applicationId: string) => Promise<void>;
+  /** Admin views expose the decrypted webhook secret; owner views never do. */
+  includeWebhookSecret?: boolean;
+}
+
 export async function applicationUpdateRoutes(
   fastify: FastifyInstance,
+  opts: ApplicationUpdateOptions = {},
 ): Promise<void> {
   // PATCH /api/admin/applications/:id
   fastify.patch<{ Params: { id: string } }>("/:id", async (req, reply) => {
     const parsed = updateAppSchema.safeParse(req.body);
     if (!parsed.success)
       throw ERR.APP_001("Invalid data", parsed.error.flatten());
+    if (opts.authorizeApp) await opts.authorizeApp(req, req.params.id);
+    if (opts.ownerScoped) {
+      if (
+        parsed.data.isSystem !== undefined ||
+        parsed.data.demoMode !== undefined
+      ) {
+        throw ERR.AUTH_011("System and demo flags are administrator settings");
+      }
+      if (parsed.data.billingMode !== undefined) {
+        throw ERR.AUTH_011("Application billing is an administrator setting");
+      }
+      if (
+        parsed.data.allowedResources !== undefined ||
+        parsed.data.resourceWebhookUrl !== undefined
+      ) {
+        throw ERR.AUTH_011(
+          "Protected resources and webhooks are administrator settings",
+        );
+      }
+    }
     if (parsed.data.isSystem !== undefined) await assertMaySetSystemFlag(req);
     if (parsed.data.backchannelLogoutUri) {
       await assertReachableBackchannelLogoutUri(
@@ -99,11 +132,19 @@ export async function applicationUpdateRoutes(
         allowedScopes: applications.allowedScopes,
         resourceSharingEnabled: applications.resourceSharingEnabled,
         teamsEnabled: applications.teamsEnabled,
+        autoShareRelayModels: applications.autoShareRelayModels,
       })
       .from(applications)
       .where(eq(applications.id, req.params.id))
       .limit(1);
     if (!before) throw ERR.APP_002();
+
+    if (
+      (parsed.data.autoShareRelayModels ?? before.autoShareRelayModels) &&
+      !(parsed.data.resourceSharingEnabled ?? before.resourceSharingEnabled)
+    ) {
+      throw ERR.APP_001("Sharing relay models requires resource sharing");
+    }
 
     assertOauthClientSettings({
       isPublic: before.isPublic,
@@ -264,7 +305,10 @@ export async function applicationUpdateRoutes(
       publishEvent("catalogue.changed", [appRoom(app.id)]);
     }
     await reply.send({
-      application: withResourceWebhookSecret(mergeOauthView(app, view)),
+      application:
+        opts.includeWebhookSecret === false
+          ? withoutResourceWebhookSecret(mergeOauthView(app, view))
+          : withResourceWebhookSecret(mergeOauthView(app, view)),
     });
   });
 }

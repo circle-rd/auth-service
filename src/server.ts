@@ -19,13 +19,19 @@ import { servicesRoutes } from "./routes/admin/services.js";
 import { consumptionRoutes } from "./routes/consumption.js";
 import { userRoutes } from "./routes/user.js";
 import { userOrganizationRoutes } from "./routes/user-organizations.js";
+import { userGatewayKeyRoutes } from "./routes/user-gateway-keys.js";
 import { userResourceRoutes } from "./routes/user-resources.js";
 import { appResourceRoutes } from "./routes/app-resources.js";
 import { sshResourceRoutes } from "./routes/ssh.js";
 import { gatewaySshRoutes } from "./routes/gateway-ssh.js";
 import { walletRoutes } from "./routes/wallet.js";
+import { userPaymentMethodRoutes } from "./routes/user-payment-methods.js";
+import { userAccountRoutes } from "./routes/user-account.js";
 import { walletInternalRoutes } from "./routes/wallet-internal.js";
 import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
+import { landingInternalRoutes } from "./routes/internal-landing.js";
+import { developerApplicationRoutes } from "./routes/developer/applications.js";
+import { mcpRoutes } from "./mcp/routes.js";
 import { gatewayResourceRoutes } from "./routes/gateway-resources.js";
 import { appBillingRoutes } from "./routes/app-billing.js";
 import { appConsumptionRoutes } from "./routes/app-consumption.js";
@@ -148,6 +154,10 @@ export async function buildServer(
   await fastify.register(applicationRoutes, {
     prefix: "/api/admin/applications",
   });
+  await fastify.register(developerApplicationRoutes, {
+    prefix: "/api/developer/applications",
+  });
+  if (config.mcp.enabled) await fastify.register(mcpRoutes);
   await fastify.register(subscriptionBillingRoutes, {
     prefix: "/api/admin/applications",
   });
@@ -177,6 +187,7 @@ export async function buildServer(
   await fastify.register(registrationRoutes, { prefix: "/api/registration" });
   await fastify.register(consumptionRoutes, { prefix: "/api/consumption" });
   await fastify.register(userRoutes, { prefix: "/api/user" });
+  await fastify.register(userGatewayKeyRoutes, { prefix: "/api/user" });
   await fastify.register(userOrganizationRoutes, {
     prefix: "/api/user/organizations",
   });
@@ -188,8 +199,15 @@ export async function buildServer(
     }
   }
   await fastify.register(walletRoutes, { prefix: "/api/user/wallet" });
+  await fastify.register(userPaymentMethodRoutes, {
+    prefix: "/api/user/billing/payment-method",
+  });
+  await fastify.register(userAccountRoutes, { prefix: "/api/user/account" });
   await fastify.register(walletInternalRoutes, {
     prefix: "/api/internal/wallet",
+  });
+  await fastify.register(landingInternalRoutes, {
+    prefix: "/api/internal/landing",
   });
   await fastify.register(gatewayInternalRoutes, {
     prefix: "/api/internal/gateway",

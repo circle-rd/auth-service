@@ -250,8 +250,12 @@ export async function canGrantToSubject(
     if (subjectType === "user" && subjectId === userId) return false;
     if (!(await isApplicationAdmin(userId, resource.applicationId))) {
       if (subjectId === null) return false;
+      // The owner consents to expose a personal resource to an application.
+      if (subjectType === "application") return true;
       if (subjectType === "user") {
-        return isActiveMember(subjectId, resource.applicationId);
+        // Access is gated by the membership of the application the recipient
+        // calls through, so a personal resource can name any account.
+        return true;
       }
       if (subjectType === "organization") {
         return isOrganizationMember(userId, subjectId);
@@ -286,6 +290,7 @@ async function audienceWithinReach(
     case "everyone":
       return subjectId === null;
     case "plan":
+    case "application":
       return subjectId !== null;
     case "organization":
       return (

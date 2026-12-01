@@ -39,6 +39,7 @@ const form = ref({
   metadata: '',
   autoEnrollEnabled: false,
   verifyDomain: false,
+  public: false,
 });
 const challenge = ref<DomainVerificationRecord | null>(null);
 const loading = ref(false);
@@ -114,6 +115,7 @@ function reset() {
     autoEnrollEnabled: org?.autoEnrollEnabled ?? false,
     verifyDomain:
       !!org?.domain && (!!org.domainVerifiedAt || !!org.domainVerificationToken),
+    public: org?.public ?? false,
   };
   challenge.value = challengeFromOrganization(org);
   copied.value = false;
@@ -246,6 +248,10 @@ async function onAutoEnrollToggle(next: boolean) {
   }
 }
 
+function onPublicToggle(next: boolean) {
+  form.value.public = next;
+}
+
 async function copyRecord() {
   if (!challenge.value) return;
   await navigator.clipboard.writeText(challenge.value.recordValue);
@@ -265,6 +271,7 @@ async function submit() {
       verifyDomain: form.value.verifyDomain,
       autoEnrollEnabled: form.value.autoEnrollEnabled,
       metadata: form.value.metadata || undefined,
+      ...(current.value?.team ? { public: form.value.public } : {}),
     };
     const res = current.value
       ? await updateOrganization(current.value.id, {
@@ -414,6 +421,28 @@ async function submit() {
             :disabled="busy"
             :label="t('common.activate')"
             @update:model-value="onAutoEnrollToggle"
+          />
+        </div>
+      </div>
+
+      <div
+        v-if="isEdit && current?.team"
+        class="rounded-xl border border-surface-700/40 bg-surface-800/20 p-4"
+      >
+        <div class="flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-surface-200">
+              {{ t('organizations.publicTeam') }}
+            </p>
+            <p class="text-xs text-surface-500 mt-0.5">
+              {{ t('organizations.publicTeamHint') }}
+            </p>
+          </div>
+          <BaseToggle
+            :model-value="form.public"
+            :disabled="busy"
+            :label="t('common.activate')"
+            @update:model-value="onPublicToggle"
           />
         </div>
       </div>

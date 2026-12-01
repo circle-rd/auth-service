@@ -4,27 +4,21 @@ import {
   createHash,
   createHmac,
   randomBytes,
-  randomUUID,
 } from "node:crypto";
 import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { config } from "../../config.js";
 import { db } from "../../db/index.js";
-import { applications, userApplications } from "../../db/schema.js";
-import { member } from "../../db/auth-schema.js";
+import { applications } from "../../db/schema.js";
 import { resourceWebhookDeliveries } from "../../db/resource-schema.js";
 import { ERR } from "../../errors.js";
 import { assertNonLocalHost } from "../outbound-guard.js";
-import type { DbExecutor } from "../credential-user.js";
-import type {
-  ResourceOwnerType,
-  ResourceStatus,
-  ResourceSubjectType,
-} from "./types.js";
 
 export const RESOURCE_WEBHOOK_EVENTS = [
   "resource.grant.created",
   "resource.grant.revoked",
+  "resource.grant.updated",
+  "resource.deleted",
 ] as const;
 export type ResourceWebhookEvent = (typeof RESOURCE_WEBHOOK_EVENTS)[number];
 
@@ -33,7 +27,6 @@ const MAX_ATTEMPTS = 8;
 const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 60 * 60 * 1_000;
 const WORKER_INTERVAL_MS = 5_000;
-const RECIPIENT_LIMIT = 500;
 
 export const resourceWebhookUrlSchema = z
   .string()
@@ -110,127 +103,6 @@ export function decryptResourceWebhookSecret(value: string): string {
   } catch {
     throw ERR.SRV_001("Stored resource webhook secret cannot be decrypted");
   }
-}
-
-export interface WebhookResource {
-  id: string;
-  applicationId: string;
-  uri: string;
-  scheme: string;
-  displayName: string;
-  ownerType: ResourceOwnerType;
-  ownerId: string;
-  status: ResourceStatus;
-}
-
-export interface WebhookGrant {
-  id: string;
-  subjectType: ResourceSubjectType;
-  subjectId: string | null;
-  expiresAt?: Date | null;
-}
-
-interface Recipients {
-  userIds: string[] | null;
-  allMembers: boolean;
-}
-
-async function resolveRecipients(
-  resource: WebhookResource,
-  grant: WebhookGrant,
-  exec: DbExecutor,
-): Promise<Recipients> {
-  if (grant.subjectType === "user") {
-    return {
-      userIds: grant.subjectId ? [grant.subjectId] : [],
-      allMembers: false,
-    };
-  }
-  if (grant.subjectType === "organization" && grant.subjectId) {
-    const rows = await exec
-      .select({ userId: member.userId })
-      .from(member)
-      .innerJoin(
-        userApplications,
-        and(
-          eq(userApplications.userId, member.userId),
-          eq(userApplications.applicationId, resource.applicationId),
-          eq(userApplications.isActive, true),
-        ),
-      )
-      .where(eq(member.organizationId, grant.subjectId))
-      .limit(RECIPIENT_LIMIT + 1);
-    if (rows.length > RECIPIENT_LIMIT) {
-      return { userIds: null, allMembers: true };
-    }
-    return { userIds: rows.map((row) => row.userId), allMembers: false };
-  }
-  // Everyone and plan grants can reach an unbounded audience: the receiver
-  // treats that as a broadcast instead of receiving every id.
-  return { userIds: null, allMembers: true };
-}
-
-export interface EnqueueResourceWebhookInput {
-  type: ResourceWebhookEvent;
-  resource: WebhookResource;
-  grant: WebhookGrant;
-}
-
-export async function enqueueResourceWebhookEvent(
-  input: EnqueueResourceWebhookInput,
-  exec: DbExecutor = db,
-): Promise<void> {
-  const [app] = await exec
-    .select({
-      id: applications.id,
-      slug: applications.slug,
-      url: applications.resourceWebhookUrl,
-      secret: applications.resourceWebhookSecret,
-    })
-    .from(applications)
-    .where(eq(applications.id, input.resource.applicationId))
-    .limit(1);
-  if (!app?.url || !app.secret) return;
-
-  const recipients = await resolveRecipients(input.resource, input.grant, exec);
-  const eventId = randomUUID();
-  const payload = {
-    eventId,
-    type: input.type,
-    occurredAt: new Date().toISOString(),
-    application: { id: app.id, slug: app.slug },
-    resource: {
-      id: input.resource.id,
-      uri: input.resource.uri,
-      scheme: input.resource.scheme,
-      displayName: input.resource.displayName,
-      ownerType: input.resource.ownerType,
-      ownerId: input.resource.ownerId,
-      status: input.resource.status,
-    },
-    grant: {
-      id: input.grant.id,
-      subjectType: input.grant.subjectType,
-      subjectId: input.grant.subjectId,
-      expiresAt: input.grant.expiresAt?.toISOString() ?? null,
-    },
-    recipients,
-  };
-
-  await exec
-    .insert(resourceWebhookDeliveries)
-    .values({
-      applicationId: app.id,
-      eventId,
-      eventType: input.type,
-      payload,
-    })
-    .onConflictDoNothing({
-      target: [
-        resourceWebhookDeliveries.applicationId,
-        resourceWebhookDeliveries.eventId,
-      ],
-    });
 }
 
 interface ClaimedDelivery {

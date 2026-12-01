@@ -79,16 +79,19 @@ export function registerAuthPages(
       // An unknown client_id gets none either.
       let allowRegister = false;
       let socialProviders: string[] = [];
+      let demoMode = false;
       if (appSlug) {
         const [appRow] = await db
           .select({
             allowRegister: applications.allowRegister,
             enabledSocialProviders: applications.enabledSocialProviders,
+            demoMode: applications.demoMode,
           })
           .from(applications)
           .where(eq(applications.slug, appSlug))
           .limit(1);
         allowRegister = appRow?.allowRegister ?? false;
+        demoMode = appRow?.demoMode ?? false;
         if (appRow) {
           socialProviders = socialProvidersFor(appRow.enabledSocialProviders);
         }
@@ -155,6 +158,7 @@ export function registerAuthPages(
             errorMessage: query.error,
             oauthQuery,
             allowRegister,
+            demoMode,
             socialProvidersJson,
             socialProvidersAllJson,
             loginUrl,

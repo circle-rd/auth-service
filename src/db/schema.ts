@@ -39,6 +39,11 @@ export const applications = pgTable(
       .default(false),
     // Lets the application's users create and join teams through the SDK.
     teamsEnabled: boolean("teams_enabled").notNull().default(false),
+    // Receives a `read` grant on every relay model when it is declared, so the
+    // owner can use it there at once. The owner can revoke the grant.
+    autoShareRelayModels: boolean("auto_share_relay_models")
+      .notNull()
+      .default(false),
     // Public endpoint auth-service POSTs signed resource-sharing events to.
     resourceWebhookUrl: text("resource_webhook_url"),
     // AES-256-GCM ciphertext of the HMAC secret; never logged or returned
@@ -54,6 +59,15 @@ export const applications = pgTable(
     // sign-in) provisioned by scripts: hidden from the admin list by default and
     // not deletable.
     isSystem: boolean("is_system").notNull().default(false),
+    // Demo applications are flagged as such on their sign-in pages and e-mails.
+    // Every application starts in demo; only an administrator switches it to
+    // production.
+    demoMode: boolean("demo_mode").notNull().default(true),
+    // Account that created the application, as organizations record theirs.
+    // Nullable: applications provisioned by scripts have no creator.
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     url: text("url"),
     // RFC 8707 resource identifiers (other applications' URLs, e.g. LiteLLM)
     // this application may request access tokens for.
@@ -75,6 +89,9 @@ export const applications = pgTable(
   },
   (t) => [
     uniqueIndex("applications_slug_idx").on(t.slug),
+    index("applications_created_by_idx").on(t.createdBy),
+    // `u-` is the namespace of user-owned resources, so no slug may use it.
+    check("applications_slug_namespace_check", sql`${t.slug} !~ '^u-'`),
     check(
       "applications_billing_mode_check",
       sql`${t.billingMode} IN ('none', 'delegated')`,
@@ -549,6 +566,44 @@ export const billingCustomers = pgTable(
     check(
       "billing_customers_owner_type_check",
       sql`${t.ownerType} IN ('user', 'org')`,
+    ),
+  ],
+);
+
+// ── Billing payment methods (read cache) ─────────────────────────────────────
+// The single card an owner has saved with Stripe, kept as display data only
+// (brand, last four digits, expiry). Stripe holds the card itself; the owner is
+// polymorphic and carries no FK, like `billing_customers`.
+export const billingPaymentMethods = pgTable(
+  "billing_payment_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerType: text("owner_type").notNull(),
+    ownerId: text("owner_id").notNull(),
+    stripePaymentMethodId: text("stripe_payment_method_id").notNull(),
+    brand: text("brand").notNull(),
+    last4: text("last4").notNull(),
+    expMonth: integer("exp_month").notNull(),
+    expYear: integer("exp_year").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("billing_payment_methods_owner_idx").on(t.ownerType, t.ownerId),
+    uniqueIndex("billing_payment_methods_stripe_idx").on(
+      t.stripePaymentMethodId,
+    ),
+    check(
+      "billing_payment_methods_owner_type_check",
+      sql`${t.ownerType} IN ('user', 'org')`,
+    ),
+    check(
+      "billing_payment_methods_last4_check",
+      sql`${t.last4} ~ '^[0-9]{4}$'`,
     ),
   ],
 );

@@ -1,6 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import { generateId } from "better-auth";
-import { and, count, eq, gt, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gt,
+  ilike,
+  isNotNull,
+  isNull,
+  or,
+} from "drizzle-orm";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import {
@@ -13,6 +23,8 @@ import { isUniqueViolation } from "../db/pg-errors.js";
 import { teamInvitationTokens } from "../db/schema.js";
 import { ERR } from "../errors.js";
 import { ADMIN_ROOM, orgRoom, publishEvent, userRoom } from "./event-bus.js";
+import { deleteGrantsNamingSubject } from "./resources/resource-deletion.js";
+import { ADMIN_ROLES, hasAnyRole } from "./roles.js";
 
 const INVITATION_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INVITATION_TOKEN_BYTES = 32;
@@ -29,12 +41,37 @@ export interface TeamView {
   logo: string | null;
   role: "owner" | "member";
   team: true;
+  public: boolean;
   createdAt: Date;
 }
 
 export interface CreateTeamInput {
   name: string;
   logo?: string;
+  public?: boolean;
+}
+
+export interface DiscoverableTeamView {
+  id: string;
+  name: string;
+  slug: string;
+  logo: string | null;
+  public: boolean;
+  member: boolean;
+  role: "owner" | "admin" | "member" | null;
+  createdAt: Date;
+}
+
+export interface DiscoverTeamsOptions {
+  query?: string;
+  member?: boolean;
+  limit: number;
+  offset: number;
+}
+
+export interface DiscoverTeamsResult {
+  teams: DiscoverableTeamView[];
+  total: number;
 }
 
 /**
@@ -96,6 +133,7 @@ async function insertTeam(values: {
   name: string;
   slug: string;
   logo: string | null;
+  public: boolean;
   userId: string;
   now: Date;
 }): Promise<void> {
@@ -126,6 +164,7 @@ async function insertTeam(values: {
       slug: values.slug,
       logo: values.logo,
       team: true,
+      isPublic: values.public,
       createdBy: values.userId,
       createdAt: values.now,
     });
@@ -146,11 +185,20 @@ export async function createTeam(
   const id = generateId();
   const now = new Date();
   const logo = input.logo ?? null;
+  const isPublic = input.public ?? false;
 
   let slug = deriveTeamSlug(input.name);
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await insertTeam({ id, name: input.name, slug, logo, userId, now });
+      await insertTeam({
+        id,
+        name: input.name,
+        slug,
+        logo,
+        public: isPublic,
+        userId,
+        now,
+      });
       break;
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
@@ -173,6 +221,7 @@ export async function createTeam(
     logo,
     role: "owner",
     team: true,
+    public: isPublic,
     createdAt: now,
   };
 }
@@ -193,6 +242,7 @@ export async function joinTeam(
       name: organization.name,
       slug: organization.slug,
       logo: organization.logo,
+      public: organization.isPublic,
       createdAt: organization.createdAt,
     })
     .from(teamInvitationTokens)
@@ -230,6 +280,65 @@ export async function joinTeam(
     userRoom(userId),
   ]);
   return { ...target, role: "member", team: true };
+}
+
+/**
+ * Joins a public team directly. The row is locked so a concurrent visibility
+ * change cannot admit a member after the team became private.
+ */
+export async function joinPublicTeam(
+  userId: string,
+  organizationId: string,
+): Promise<TeamView> {
+  const now = new Date();
+  const joined = await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: organization.logo,
+        team: organization.team,
+        public: organization.isPublic,
+        createdAt: organization.createdAt,
+      })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("update");
+    if (!target) throw ERR.ORG_001();
+    if (!target.team) throw ERR.ORG_012();
+    if (!target.public) throw ERR.ORG_015();
+
+    const inserted = await tx
+      .insert(member)
+      .values({
+        id: generateId(),
+        organizationId: target.id,
+        userId,
+        role: "member",
+        createdAt: now,
+      })
+      .onConflictDoNothing({ target: [member.organizationId, member.userId] })
+      .returning({ id: member.id });
+    if (inserted.length === 0) throw ERR.ORG_005();
+    return target;
+  });
+
+  publishEvent("organization.changed", [
+    ADMIN_ROOM,
+    orgRoom(joined.id),
+    userRoom(userId),
+  ]);
+  return {
+    id: joined.id,
+    name: joined.name,
+    slug: joined.slug,
+    logo: joined.logo,
+    role: "member",
+    team: true,
+    public: true,
+    createdAt: joined.createdAt,
+  };
 }
 
 /**
@@ -301,6 +410,195 @@ export async function leaveTeam(
 }
 
 /**
+ * Deletes a team, its memberships and every grant naming it as the subject.
+ * Platform administrators and superadmins may delete any team; every other
+ * caller must own it. Companies stay on the admin surface.
+ */
+export async function deleteTeam(
+  userId: string,
+  organizationId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [team] = await tx
+      .select({ team: organization.team })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("update");
+    if (!team) throw ERR.ORG_001();
+    if (!team.team) throw ERR.ORG_012();
+
+    const [caller] = await tx
+      .select({ role: userTable.role })
+      .from(userTable)
+      .where(eq(userTable.id, userId))
+      .limit(1);
+    // Platform roles only: an application-scoped admin is not enough here.
+    if (!hasAnyRole(caller?.role, ADMIN_ROLES)) {
+      const [membership] = await tx
+        .select({ role: member.role })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, organizationId),
+            eq(member.userId, userId),
+          ),
+        )
+        .limit(1);
+      if (membership?.role !== "owner") throw ERR.ORG_017();
+    }
+
+    await tx.delete(organization).where(eq(organization.id, organizationId));
+    await deleteGrantsNamingSubject("organization", organizationId, tx);
+    await tx
+      .update(sessionTable)
+      .set({ activeOrganizationId: null })
+      .where(eq(sessionTable.activeOrganizationId, organizationId));
+  });
+  publishEvent("organization.changed", [ADMIN_ROOM, orgRoom(organizationId)]);
+}
+
+/**
+ * Changes the visibility of a team. Only the owner may do it through the user
+ * surface; administrators use the admin route instead.
+ */
+export async function setTeamVisibility(
+  userId: string,
+  organizationId: string,
+  isPublic: boolean,
+): Promise<TeamView> {
+  const updated = await db.transaction(async (tx) => {
+    const [team] = await tx
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: organization.logo,
+        team: organization.team,
+        public: organization.isPublic,
+        createdAt: organization.createdAt,
+      })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("update");
+    if (!team) throw ERR.ORG_001();
+    if (!team.team) throw ERR.ORG_012();
+
+    const [membership] = await tx
+      .select({ role: member.role })
+      .from(member)
+      .where(
+        and(
+          eq(member.organizationId, organizationId),
+          eq(member.userId, userId),
+        ),
+      )
+      .limit(1);
+    if (membership?.role !== "owner") {
+      throw ERR.ORG_016();
+    }
+
+    if (team.public !== isPublic) {
+      await tx
+        .update(organization)
+        .set({ isPublic })
+        .where(eq(organization.id, organizationId));
+    }
+
+    return { ...team, public: isPublic };
+  });
+
+  publishEvent("organization.changed", [
+    ADMIN_ROOM,
+    orgRoom(organizationId),
+    userRoom(userId),
+  ]);
+  return {
+    id: updated.id,
+    name: updated.name,
+    slug: updated.slug,
+    logo: updated.logo,
+    role: "owner",
+    team: true,
+    public: updated.public,
+    createdAt: updated.createdAt,
+  };
+}
+
+/**
+ * Teams visible to the caller: every public team plus every private team the
+ * caller belongs to. Never exposes the domain, metadata, owner or members.
+ */
+export async function listDiscoverableTeams(
+  userId: string,
+  options: DiscoverTeamsOptions,
+): Promise<DiscoverTeamsResult> {
+  const visible = and(
+    eq(organization.team, true),
+    or(eq(organization.isPublic, true), isNotNull(member.id)),
+    options.member === undefined
+      ? undefined
+      : options.member
+        ? isNotNull(member.id)
+        : isNull(member.id),
+  );
+  const trimmed = options.query?.trim();
+  const search =
+    trimmed === undefined || trimmed === ""
+      ? undefined
+      : or(
+          ilike(organization.name, `%${trimmed}%`),
+          ilike(organization.slug, `%${trimmed}%`),
+        );
+  const where = and(visible, search);
+  const join = and(
+    eq(member.organizationId, organization.id),
+    eq(member.userId, userId),
+  );
+
+  const [rows, [{ total }]] = await Promise.all([
+    db
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: organization.logo,
+        public: organization.isPublic,
+        memberId: member.id,
+        role: member.role,
+        createdAt: organization.createdAt,
+      })
+      .from(organization)
+      .leftJoin(member, join)
+      .where(where)
+      .orderBy(asc(organization.name), asc(organization.id))
+      .limit(options.limit)
+      .offset(options.offset),
+    db
+      .select({ total: count() })
+      .from(organization)
+      .leftJoin(member, join)
+      .where(where),
+  ]);
+
+  return {
+    teams: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      logo: row.logo,
+      public: row.public,
+      member: row.memberId !== null,
+      role:
+        row.role === "owner" || row.role === "admin" || row.role === "member"
+          ? row.role
+          : null,
+      createdAt: row.createdAt,
+    })),
+    total,
+  };
+}
+
+/**
  * Issues the team's invitation token, revoking the previous one. The plaintext
  * is returned once and never stored: only its hash is.
  */
@@ -351,4 +649,54 @@ export async function revokeInvitationToken(
         ),
       );
   });
+}
+
+export interface TeamMemberView {
+  username: string | null;
+  displayName: string;
+  role: "owner" | "admin" | "member";
+  joinedAt: Date;
+}
+
+/** Members of a team, visible to every member. Never returns an e-mail or a user id. */
+export async function listTeamMembers(
+  userId: string,
+  organizationId: string,
+): Promise<TeamMemberView[]> {
+  const [team] = await db
+    .select({ team: organization.team })
+    .from(organization)
+    .where(eq(organization.id, organizationId));
+  if (!team) throw ERR.ORG_001();
+  if (!team.team) throw ERR.ORG_012();
+
+  const [membership] = await db
+    .select({ id: member.id })
+    .from(member)
+    .where(
+      and(eq(member.organizationId, organizationId), eq(member.userId, userId)),
+    )
+    .limit(1);
+  if (!membership) throw ERR.ORG_004();
+
+  const rows = await db
+    .select({
+      username: userTable.username,
+      displayName: userTable.name,
+      role: member.role,
+      joinedAt: member.createdAt,
+    })
+    .from(member)
+    .innerJoin(userTable, eq(userTable.id, member.userId))
+    .where(eq(member.organizationId, organizationId))
+    .orderBy(asc(member.createdAt))
+    .limit(1000);
+
+  return rows.map((row) => ({
+    ...row,
+    role:
+      row.role === "owner" || row.role === "admin"
+        ? row.role
+        : ("member" as const),
+  }));
 }

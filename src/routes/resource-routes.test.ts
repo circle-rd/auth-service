@@ -36,6 +36,7 @@ const {
   mockRemoveResource,
   mockResolveAudience,
   mockActiveMemberIdByEmail,
+  mockUserIdByEmail,
   mockGetResource,
   mockListMyResources,
   mockRequestValidation,
@@ -58,6 +59,10 @@ const {
   mockListOwnerPlans,
   mockSendInvitation,
   mockMailConfigured,
+  mockDeleteGrant,
+  bearerClient,
+  mockLoadSharingApp,
+  mockListHardware,
 } = vi.hoisted(() => ({
   mockRequireSession: vi.fn(),
   mockRequireUserOrBearer: vi.fn(),
@@ -85,6 +90,7 @@ const {
   mockRemoveResource: vi.fn(),
   mockResolveAudience: vi.fn(),
   mockActiveMemberIdByEmail: vi.fn(),
+  mockUserIdByEmail: vi.fn(),
   mockGetResource: vi.fn(),
   mockListMyResources: vi.fn(),
   mockRequestValidation: vi.fn(),
@@ -107,15 +113,27 @@ const {
   mockListOwnerPlans: vi.fn(),
   mockSendInvitation: vi.fn(),
   mockMailConfigured: vi.fn(),
+  mockDeleteGrant: vi.fn(),
+  // The OAuth client of the bearer token: null means the auth-service UI session.
+  bearerClient: { current: null as string | null },
+  mockLoadSharingApp: vi.fn(),
+  mockListHardware: vi.fn(),
 }));
 
 vi.mock("../db/index.js", () => ({ db: {} }));
 vi.mock("../middleware.js", () => ({
   requireSession: mockRequireSession,
   requireUserOrBearer: mockRequireUserOrBearer,
+  requireUserOrBearerCaller: async (...args: unknown[]) => {
+    const userId = (await mockRequireUserOrBearer(...args)) as string;
+    return userId ? { userId, clientId: bearerClient.current } : null;
+  },
   requireAppDelegation: mockRequireAppDelegation,
   requireResourceAppAdmin: mockRequireResourceAppAdmin,
   getRequestSession: mockGetRequestSession,
+}));
+vi.mock("../services/resources/application-scope.js", () => ({
+  loadSharingApplicationBySlug: mockLoadSharingApp,
 }));
 vi.mock("../services/resources/access.js", () => ({
   listAccessibleResources: mockListAccessible,
@@ -137,9 +155,15 @@ vi.mock("../services/resources/authority.js", () => ({
 vi.mock("../services/resources/grants.js", () => ({
   createResourceGrant: mockCreateGrant,
   getGrantForResource: mockGetGrant,
-  listGrantsForResource: mockListGrants,
-  listGrantsForApplication: mockListAppGrants,
   revokeResourceGrant: mockRevokeGrant,
+  deleteResourceGrant: mockDeleteGrant,
+  updateResourceGrantPermission: vi.fn(),
+}));
+vi.mock("../services/resources/grant-views.js", () => ({
+  listGrantsForResource: mockListGrants,
+  listGrantsForResources: vi.fn(),
+  listActiveGrantCounts: vi.fn(async () => new Map<string, number>()),
+  listGrantsForApplication: mockListAppGrants,
 }));
 vi.mock("../services/resources/invitations.js", () => ({
   acceptResourceInvitation: mockAcceptInvitation,
@@ -152,6 +176,7 @@ vi.mock("../services/resources/invitations.js", () => ({
 }));
 vi.mock("../services/resources/audience.js", () => ({
   activeMemberIdByEmail: mockActiveMemberIdByEmail,
+  userIdByEmail: mockUserIdByEmail,
   resolveAudience: mockResolveAudience,
 }));
 vi.mock("../services/resources/gateway-declaration.js", () => ({
@@ -162,7 +187,6 @@ vi.mock("../services/usernames.js", () => ({
 }));
 vi.mock("../services/resources/registry.js", () => ({
   createResource: mockCreateResource,
-  removeResource: mockRemoveResource,
   getResource: mockGetResource,
   listResourcesForOwner: mockListMyResources,
   listResourcesForApplication: mockListAppResources,
@@ -170,8 +194,14 @@ vi.mock("../services/resources/registry.js", () => ({
   requestResourceValidation: mockRequestValidation,
   updateResource: mockUpdateResource,
 }));
+vi.mock("../services/resources/resource-deletion.js", () => ({
+  removeResource: mockRemoveResource,
+}));
 vi.mock("../services/gateway-inventory.js", () => ({
   linkResourceToGatewayObject: mockLinkInventory,
+}));
+vi.mock("../services/gateway-hardware.js", () => ({
+  listHardwareForResources: mockListHardware,
 }));
 vi.mock("../services/resources/scheme-service.js", () => ({
   createApplicationScheme: mockCreateScheme,
@@ -235,7 +265,10 @@ beforeAll(async () => {
 afterAll(() => app.close());
 
 beforeEach(() => {
+  bearerClient.current = null;
   for (const mock of [
+    mockLoadSharingApp,
+    mockDeleteGrant,
     mockRequireSession,
     mockRequireUserOrBearer,
     mockRequireAppDelegation,
@@ -282,9 +315,11 @@ beforeEach(() => {
     mockListOwnerPlans,
     mockSendInvitation,
     mockMailConfigured,
+    mockListHardware,
   ]) {
     mock.mockReset();
   }
+  mockListHardware.mockResolvedValue(new Map());
   mockRequireSession.mockResolvedValue("user-1");
   mockRequireUserOrBearer.mockResolvedValue("user-1");
   mockRequireAppDelegation.mockResolvedValue("user-1");
@@ -316,6 +351,247 @@ beforeEach(() => {
     ...resource,
     status: "validated",
     validatedAt: new Date("2026-11-15T12:00:00Z"),
+  });
+});
+
+describe("user resource routes confined to the bearer's application", () => {
+  const OTHER_APP = "99999999-9999-4999-8999-999999999999";
+
+  beforeEach(() => {
+    mockRequireUserOrBearer.mockResolvedValue("user-1");
+    bearerClient.current = "consumer-app";
+    mockLoadSharingApp.mockResolvedValue({
+      id: APP,
+      slug: "consumer-app",
+      allowedResources: [],
+    });
+  });
+
+  it("refuses a client that is not an application with resource sharing", async () => {
+    mockLoadSharingApp.mockResolvedValue(null);
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources",
+    });
+    expect(res.statusCode).toBe(403);
+    expect(mockListAccessible).not.toHaveBeenCalled();
+  });
+
+  it("lists the scope of the client's application, not the user's global view", async () => {
+    mockListAccessible.mockResolvedValue([]);
+    await app.inject({ method: "GET", url: "/api/user/accessible-resources" });
+    expect(mockListAccessible).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subjectId: "user-1",
+        caller: { id: APP, slug: "consumer-app" },
+      }),
+    );
+  });
+
+  it("hides a resource of another application as not found", async () => {
+    mockGetResource.mockResolvedValue({
+      id: RESOURCE,
+      applicationId: OTHER_APP,
+    });
+    for (const [method, url] of [
+      ["GET", `/api/user/resources/${RESOURCE}`],
+      ["DELETE", `/api/user/resources/${RESOURCE}`],
+      ["GET", `/api/user/resources/${RESOURCE}/grants`],
+    ] as const) {
+      const res = await app.inject({ method, url });
+      expect(res.statusCode).toBe(404);
+    }
+    expect(mockRemoveResource).not.toHaveBeenCalled();
+  });
+
+  it("refuses to create a resource in another application", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/resources",
+      payload: {
+        applicationId: OTHER_APP,
+        scheme: "gine",
+        displayName: "Project",
+        locator: "project_1",
+      },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(mockCreateResource).not.toHaveBeenCalled();
+  });
+
+  it("shares several resources with an application and reports each outcome", async () => {
+    mockGetResource.mockResolvedValue({ id: RESOURCE, applicationId: APP });
+    mockCreateGrant.mockResolvedValue({ id: "grant-1" });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/resource-shares",
+      payload: { resourceIds: [RESOURCE], applicationSlug: "other-app" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().results).toEqual([
+      { resourceId: RESOURCE, grantId: "grant-1", code: null },
+    ]);
+    expect(mockCreateGrant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subjectType: "application",
+        subjectId: "other-app",
+        actorUserId: "user-1",
+      }),
+    );
+  });
+
+  it("refuses to share a resource of another application", async () => {
+    mockGetResource.mockResolvedValue({
+      id: RESOURCE,
+      applicationId: OTHER_APP,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/resource-shares",
+      payload: { resourceIds: [RESOURCE], applicationSlug: "other-app" },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(mockCreateGrant).not.toHaveBeenCalled();
+  });
+
+  it("keeps the global view for the auth-service UI session", async () => {
+    bearerClient.current = null;
+    mockListAccessible.mockResolvedValue([]);
+    await app.inject({ method: "GET", url: "/api/user/accessible-resources" });
+    expect(mockLoadSharingApp).not.toHaveBeenCalled();
+    expect(mockListAccessible).toHaveBeenCalledWith(
+      expect.objectContaining({ subjectId: "user-1", caller: undefined }),
+    );
+  });
+
+  describe("relay models in the catalogue application", () => {
+    const ownCatalogue = {
+      ...resource,
+      id: "55555555-5555-4555-8555-555555555555",
+      applicationId: OTHER_APP,
+      applicationSlug: "catalogue",
+      scheme: "llm",
+    };
+    const hardware = {
+      kind: "dgx-spark",
+      product: "Spark",
+      vendor: null,
+      gpus: ["GB10"],
+      memoryMb: 122880,
+      cpuArch: "aarch64",
+      cpuCores: 20,
+    };
+
+    it("lists the owner's own catalogue resources with their hardware, and no other application's", async () => {
+      const foreign = {
+        ...ownCatalogue,
+        id: "66666666-6666-4666-8666-666666666666",
+        applicationSlug: "gine",
+      };
+      const someoneElses = {
+        ...ownCatalogue,
+        id: "77777777-7777-4777-8777-777777777777",
+        ownerId: "user-2",
+      };
+      mockListMyResources.mockResolvedValue([
+        resource,
+        ownCatalogue,
+        foreign,
+        someoneElses,
+      ]);
+      mockListHardware.mockResolvedValue(
+        new Map([[ownCatalogue.id, [hardware]]]),
+      );
+      const res = await app.inject({
+        method: "GET",
+        url: "/api/user/resources",
+      });
+      expect(res.statusCode).toBe(200);
+      const listed = res.json().resources as Array<{
+        id: string;
+        hardware?: unknown;
+      }>;
+      expect(listed.map((entry) => entry.id)).toEqual([
+        RESOURCE,
+        ownCatalogue.id,
+      ]);
+      expect(listed[0]).not.toHaveProperty("hardware");
+      expect(listed[1]?.hardware).toEqual([hardware]);
+    });
+
+    it("lets the owner share and delete it through any application's token", async () => {
+      mockGetResource.mockResolvedValue(ownCatalogue);
+      mockCreateGrant.mockResolvedValue({ id: "grant-1" });
+      mockRemoveResource.mockResolvedValue(ownCatalogue);
+      const shared = await app.inject({
+        method: "POST",
+        url: "/api/user/resource-shares",
+        payload: {
+          resourceIds: [ownCatalogue.id],
+          applicationSlug: "consumer-app",
+        },
+      });
+      expect(shared.statusCode).toBe(200);
+      const removed = await app.inject({
+        method: "DELETE",
+        url: `/api/user/resources/${ownCatalogue.id}`,
+      });
+      expect(removed.statusCode).toBe(200);
+    });
+
+    it("keeps another user's catalogue resource out of reach", async () => {
+      mockGetResource.mockResolvedValue({ ...ownCatalogue, ownerId: "user-2" });
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/user/resource-shares",
+        payload: {
+          resourceIds: [ownCatalogue.id],
+          applicationSlug: "consumer-app",
+        },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(mockCreateGrant).not.toHaveBeenCalled();
+    });
+
+    it("lets the owner read it and its grants through any application's token", async () => {
+      mockGetResource.mockResolvedValue(ownCatalogue);
+      mockGetScheme.mockResolvedValue({
+        scheme: "llm",
+        displayName: "LLM",
+        enabled: true,
+      });
+      mockListGrants.mockResolvedValue([]);
+      const read = await app.inject({
+        method: "GET",
+        url: `/api/user/resources/${ownCatalogue.id}`,
+      });
+      expect(read.statusCode).toBe(200);
+      const grants = await app.inject({
+        method: "GET",
+        url: `/api/user/resources/${ownCatalogue.id}/grants`,
+      });
+      expect(grants.statusCode).toBe(200);
+      expect(mockAssertCanManageGrants).toHaveBeenCalledWith(
+        "user-1",
+        ownCatalogue,
+      );
+    });
+
+    it("keeps another user's catalogue resource unreadable", async () => {
+      mockGetResource.mockResolvedValue({ ...ownCatalogue, ownerId: "user-2" });
+      for (const url of [
+        `/api/user/resources/${ownCatalogue.id}`,
+        `/api/user/resources/${ownCatalogue.id}/grants`,
+      ]) {
+        expect((await app.inject({ method: "GET", url })).statusCode).toBe(404);
+      }
+      const patched = await app.inject({
+        method: "PATCH",
+        url: `/api/user/resources/${ownCatalogue.id}/grants/${GRANT}`,
+        payload: { permission: "read" },
+      });
+      expect(patched.statusCode).toBe(404);
+    });
   });
 });
 
@@ -536,28 +812,36 @@ describe("user resource routes", () => {
     expect(mockMarkValidated).not.toHaveBeenCalled();
   });
 
-  it("tells the caller whether the resource was deleted or only disabled", async () => {
-    mockRemoveResource.mockResolvedValueOnce({ resource, removed: true });
-    let res = await app.inject({
+  it("deletes a resource for good and answers with it", async () => {
+    mockRemoveResource.mockResolvedValueOnce(resource);
+    const res = await app.inject({
       method: "DELETE",
       url: `/api/user/resources/${RESOURCE}`,
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().removed).toBe(true);
+    expect(res.json().resource.id).toBe(RESOURCE);
+    expect(res.json()).not.toHaveProperty("removed");
     expect(mockRemoveResource).toHaveBeenCalledWith(RESOURCE, "user-1");
+  });
 
-    mockRemoveResource.mockResolvedValueOnce({
-      resource: { ...resource, status: "disabled" },
-      removed: false,
-    });
-    res = await app.inject({
-      method: "DELETE",
-      url: `/api/user/resources/${RESOURCE}`,
-    });
-    expect(res.json()).toMatchObject({
-      removed: false,
-      resource: { status: "disabled" },
-    });
+  it("revokes a grant by default and deletes an inactive one with permanent=true", async () => {
+    mockRequireUserOrBearer.mockResolvedValue("user-1");
+    mockGetResource.mockResolvedValue({ id: RESOURCE, applicationId: APP });
+    mockGetGrant.mockResolvedValue({ id: GRANT });
+    mockRevokeGrant.mockResolvedValue({ id: GRANT });
+    const url = `/api/user/resources/${RESOURCE}/grants/${GRANT}`;
+
+    let res = await app.inject({ method: "DELETE", url });
+    expect(res.statusCode).toBe(200);
+    expect(mockRevokeGrant).toHaveBeenCalledWith(GRANT, "user-1");
+    expect(mockDeleteGrant).not.toHaveBeenCalled();
+
+    res = await app.inject({ method: "DELETE", url: `${url}?permanent=true` });
+    expect(res.statusCode).toBe(204);
+    expect(mockDeleteGrant).toHaveBeenCalledWith(GRANT, "user-1");
+
+    res = await app.inject({ method: "DELETE", url: `${url}?permanent=yes` });
+    expect(res.statusCode).toBe(400);
   });
 
   it("lists grants through the grant-specific authority", async () => {
@@ -595,7 +879,35 @@ describe("user resource routes", () => {
     );
   });
 
-  it("resolves a user grant named by e-mail", async () => {
+  it("resolves a personal resource user grant by any account e-mail", async () => {
+    mockGetResource.mockResolvedValue(resource);
+    mockUserIdByEmail.mockResolvedValue("user-9");
+    mockCreateGrant.mockResolvedValue({
+      id: GRANT,
+      resourceId: RESOURCE,
+      subjectType: "user",
+      subjectId: "user-9",
+      revokedAt: null,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/user/resources/${RESOURCE}/grants`,
+      payload: { subjectType: "user", subjectEmail: "member@example.com" },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(mockUserIdByEmail).toHaveBeenCalledWith("member@example.com");
+    expect(mockActiveMemberIdByEmail).not.toHaveBeenCalled();
+    expect(mockCreateGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ subjectId: "user-9" }),
+    );
+  });
+
+  it("keeps the application membership resolution for an application-owned resource", async () => {
+    mockGetResource.mockResolvedValue({
+      ...resource,
+      ownerType: "application",
+      ownerId: APP,
+    });
     mockActiveMemberIdByEmail.mockResolvedValue("user-9");
     mockCreateGrant.mockResolvedValue({
       id: GRANT,
@@ -614,9 +926,7 @@ describe("user resource routes", () => {
       "member@example.com",
       APP,
     );
-    expect(mockCreateGrant).toHaveBeenCalledWith(
-      expect.objectContaining({ subjectId: "user-9" }),
-    );
+    expect(mockUserIdByEmail).not.toHaveBeenCalled();
   });
 
   it("refuses both a subject id and an e-mail", async () => {

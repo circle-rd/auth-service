@@ -50,6 +50,10 @@ export const NATIVE_SCOPES = [
   // Injects org_id (activeOrganizationId) in the access token. Clients that
   // need org-scoped data request it with `resource=<audience>` to get a JWT.
   "org",
+  // Model Context Protocol: lets the MCP client invoke the server, and lets it
+  // create and manage the caller's applications through the MCP tools.
+  "mcp:invoke",
+  "applications:write",
 ] as const;
 
 /** The scopes the OAuth provider accepts: native ones plus those a profile adds. */

@@ -1,6 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { requireMachineScope } from "../services/machine-auth.js";
+import {
+  requireMachineApplication,
+  requireMachineScope,
+} from "../services/machine-auth.js";
 import { listAccessibleResources } from "../services/resources/access.js";
 import {
   authorize,
@@ -14,6 +17,7 @@ import {
 } from "../services/resources/usage.js";
 import {
   RESOURCE_EVENT_SOURCES,
+  RESOURCE_PERMISSIONS,
   RESOURCE_USAGE_SOURCES,
 } from "../services/resources/types.js";
 import {
@@ -22,6 +26,13 @@ import {
   VALIDATION_RESULTS,
 } from "../services/resources/validation.js";
 import { RESOURCE_SCHEME_RE } from "../services/resources/uri.js";
+import {
+  assertStartedWithinDecision,
+  signDecision,
+  verifyDecision,
+} from "../services/resources/decision-token.js";
+import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
+import { ERR } from "../errors.js";
 
 const INTERNAL_RATE_LIMIT = {
   rateLimit: { max: 6000, timeWindow: "1 minute" },
@@ -32,9 +43,11 @@ const resourceParamsSchema = z.object({ resourceId: z.string().uuid() });
 const authorizeBodySchema = z
   .object({
     subjectId: z.string().min(1).max(256),
-    clientId: z.string().min(1).max(256),
+    // The client the end user came through: audit only, never a decision input.
+    actorClientId: z.string().min(1).max(256).optional(),
     resourceUri: z.string().min(3).max(512),
     audience: z.string().min(1).max(2048),
+    permission: z.enum(RESOURCE_PERMISSIONS).optional(),
     requestId: z.string().min(1).max(256).optional(),
     source: z.enum(RESOURCE_EVENT_SOURCES).optional(),
   })
@@ -53,8 +66,13 @@ const grossCostSchema = z
 
 const usageBodySchema = z
   .object({
-    subjectId: z.string().min(1).max(256),
-    clientId: z.string().min(1).max(256),
+    // The decision that admitted the request: it names the person and the
+    // application, which a usage event can no longer claim for itself.
+    decisionId: z.string().min(1).max(2048),
+    startedAt: z
+      .string()
+      .datetime()
+      .transform((value) => new Date(value)),
     resourceId: z.string().uuid(),
     resourceUri: z.string().min(3).max(512),
     requestId: z.string().regex(/^[a-f0-9]{64}$/, "must be a trusted event id"),
@@ -124,7 +142,14 @@ function schemeOf(uri: string): string {
 // A denial of an existing resource keeps its owner and application, so the
 // people who manage it can see attempts on it; the gateway answer stays uniform.
 async function denialContext(reason: DenialReason, uri: string) {
-  if (reason === "invalid_input" || reason === "not_found") return {};
+  if (
+    reason === "invalid_input" ||
+    reason === "invalid_client" ||
+    reason === "invalid_audience" ||
+    reason === "not_found"
+  ) {
+    return {};
+  }
   const resource = await findResourceByUri(uri);
   if (!resource) return {};
   return {
@@ -135,12 +160,17 @@ async function denialContext(reason: DenialReason, uri: string) {
   };
 }
 
+function actorMetadata(actorClientId: string | undefined) {
+  return actorClientId ? { actorClientId } : {};
+}
+
 async function logDecision(
   decision: AccessDecision,
   input: {
     uri: string;
     subjectId: string;
     clientId: string;
+    actorClientId?: string;
     requestId?: string;
     source?: (typeof RESOURCE_EVENT_SOURCES)[number];
   },
@@ -160,6 +190,7 @@ async function logDecision(
       reasonClass: decision.accessKind,
       requestId: input.requestId,
       source: input.source ?? "gateway",
+      metadata: actorMetadata(input.actorClientId),
     });
     return;
   }
@@ -174,6 +205,7 @@ async function logDecision(
     reasonClass: decision.reason,
     requestId: input.requestId,
     source: input.source ?? "gateway",
+    metadata: actorMetadata(input.actorClientId),
   });
 }
 
@@ -184,22 +216,24 @@ export async function gatewayResourceRoutes(
     "/authorize",
     { config: INTERNAL_RATE_LIMIT },
     async (req, reply) => {
-      await requireMachineScope(
+      const caller = await requireMachineApplication(
         req.headers.authorization,
         "resources:authorize",
       );
       const body = authorizeBodySchema.parse(req.body);
       const decision = await authorize({
         subjectId: body.subjectId,
-        clientId: body.clientId,
+        caller: { id: caller.applicationId, slug: caller.clientId },
         resourceUri: body.resourceUri,
         audience: body.audience,
+        permission: body.permission,
       });
       try {
         await logDecision(decision, {
           uri: body.resourceUri,
           subjectId: body.subjectId,
-          clientId: body.clientId,
+          clientId: caller.clientId,
+          actorClientId: body.actorClientId,
           requestId: body.requestId,
           source: body.source,
         });
@@ -210,14 +244,24 @@ export async function gatewayResourceRoutes(
         await reply.send({ decision: "deny" });
         return;
       }
+      const signed = signDecision({
+        sub: body.subjectId,
+        app: caller.clientId,
+        by: caller.clientId,
+      });
       await reply.send({
         decision: "allow",
+        decisionId: signed.decisionId,
+        expiresAt: signed.expiresAt.toISOString(),
         resourceId: decision.resourceId,
         resourceUri: decision.resourceUri,
         applicationSlug: decision.applicationSlug,
         ownerType: decision.ownerType,
-        ownerId: decision.ownerId,
+        ...(decision.applicationId === caller.applicationId
+          ? { ownerId: decision.ownerId }
+          : {}),
         accessKind: decision.accessKind,
+        permission: decision.permission,
       });
     },
   );
@@ -226,7 +270,7 @@ export async function gatewayResourceRoutes(
     "/resources/accessible",
     { config: INTERNAL_RATE_LIMIT },
     async (req, reply) => {
-      await requireMachineScope(
+      const caller = await requireMachineApplication(
         req.headers.authorization,
         "resources:authorize",
       );
@@ -234,6 +278,7 @@ export async function gatewayResourceRoutes(
       const resources = await listAccessibleResources({
         subjectId: query.subjectId,
         scheme: query.scheme,
+        caller: { id: caller.applicationId, slug: caller.clientId },
       });
       await reply.send({ resources });
     },
@@ -243,14 +288,24 @@ export async function gatewayResourceRoutes(
     "/usage",
     { config: INTERNAL_RATE_LIMIT },
     async (req, reply) => {
-      await requireMachineScope(
+      const machine = await requireMachineScope(
         req.headers.authorization,
         "resources:usage:write",
       );
       const body = usageBodySchema.parse(req.body);
+      const decision = verifyDecision(body.decisionId);
+      // Only the client that obtained a decision may present it.
+      if (decision.by !== machine.clientId) {
+        throw ERR.RES_016("The decision was issued to another client");
+      }
+      assertStartedWithinDecision(decision, body.startedAt);
+      const application = await loadSharingApplicationBySlug(decision.app);
+      if (!application) {
+        throw ERR.RES_016("The application is not available for sharing");
+      }
       const { record, replayed } = await recordUsageEvent({
-        subjectId: body.subjectId,
-        clientId: body.clientId,
+        subjectId: decision.sub,
+        caller: { id: application.id, slug: application.slug },
         resourceId: body.resourceId,
         resourceUri: body.resourceUri,
         requestId: body.requestId,
@@ -260,6 +315,7 @@ export async function gatewayResourceRoutes(
         promptTokens: body.promptTokens,
         completionTokens: body.completionTokens,
         totalTokens: body.totalTokens,
+        gatewayKeyId: decision.key ?? null,
       });
       req.log.info(
         {

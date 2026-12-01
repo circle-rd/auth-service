@@ -17,7 +17,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import BaseBadge from '@/components/ui/BaseBadge.vue';
 import UserAvatar from '@/components/ui/UserAvatar.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
-import { BadgeCheck, Building2, Plus, Search, ChevronDown, ChevronUp, Users, UsersRound, Mail, X, ChevronLeft, ChevronRight, Crown, Shield, User, UserPlus } from '@lucide/vue';
+import { BadgeCheck, Building2, Plus, Search, ChevronDown, ChevronUp, Users, UsersRound, Mail, X, ChevronLeft, ChevronRight, Crown, Shield, User, UserPlus, Globe } from '@lucide/vue';
 import OrganizationFormModal from '@/components/organizations/OrganizationFormModal.vue';
 import type { SelectOption } from '@/types/select';
 
@@ -246,6 +246,15 @@ void cancelInvitation;
                   :title="t('organizations.teamBadge')"
                 >
                   <span class="sr-only">{{ t('organizations.teamBadge') }}</span>
+                </BaseBadge>
+                <BaseBadge
+                  v-if="org.team && org.public"
+                  variant="success"
+                  size="sm"
+                  :icon="Globe"
+                  :title="t('organizations.publicBadge')"
+                >
+                  <span class="sr-only">{{ t('organizations.publicBadge') }}</span>
                 </BaseBadge>
                 <BaseBadge
                   v-if="org.domainVerifiedAt"

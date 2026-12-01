@@ -74,6 +74,8 @@ export interface VerifiedAccessToken {
   /** Normalized JWT audiences; opaque tokens expose no trusted audience. */
   audiences: string[];
   scopes: string[];
+  /** Expiry as epoch seconds, null when the token carries none. */
+  expiresAt: number | null;
 }
 
 function normalizeAudiences(aud: unknown): string[] {
@@ -100,6 +102,7 @@ async function acceptedAudiences(): Promise<string[]> {
     .where(eq(oauthResource.disabled, false));
   const all = new Set<string>(rows.map((r) => r.identifier));
   all.add(config.betterAuth.url);
+  if (config.mcp.enabled) all.add(config.mcp.resourceUrl);
   return [...all];
 }
 
@@ -111,7 +114,7 @@ async function acceptedAudiences(): Promise<string[]> {
  * client, so callers can fail closed.
  */
 /** BetterAuth stores opaque access tokens as SHA-256, base64url without padding. */
-function hashOpaqueToken(token: string): string {
+export function hashOpaqueToken(token: string): string {
   return createHash("sha256").update(token).digest("base64url");
 }
 
@@ -140,6 +143,7 @@ export async function verifyBearerAccessToken(
         audiences: normalizeAudiences((payload as Record<string, unknown>).aud),
         scopes:
           typeof payload.scope === "string" ? payload.scope.split(" ") : [],
+        expiresAt: typeof payload.exp === "number" ? payload.exp : null,
       };
     } catch {
       return null;
@@ -166,6 +170,9 @@ export async function verifyBearerAccessToken(
     // audience claim, so caller-specific audience checks must fail closed.
     audiences: [],
     scopes: row.scopes ?? [],
+    expiresAt: row.expiresAt
+      ? Math.floor(row.expiresAt.getTime() / 1000)
+      : null,
   };
 }
 

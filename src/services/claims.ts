@@ -39,6 +39,7 @@ interface UserClaims {
   phone_number_verified?: boolean | null;
   // Proprietary age claim: true only for a verified 18+ proof.
   age_verified?: boolean | null;
+  card_verified?: boolean | null;
   // features scope extras
   plan?: string; // Human-readable plan name
 }
@@ -63,6 +64,7 @@ export async function getUserClaims(
     phone?: string | null;
     phoneVerified?: boolean | null;
     ageVerified?: boolean | null;
+    cardVerified?: boolean | null;
     updatedAt?: Date | null;
     middleName?: string | null;
     profileUrl?: string | null;
@@ -94,18 +96,17 @@ export async function getUserClaims(
       if (familyName) claims.family_name = familyName;
       if (profile.username) claims.nickname = profile.username;
       else if (givenName) claims.nickname = givenName;
+      // Only a chosen username is emitted: it becomes a public namespace, so
+      // nothing is derived from an e-mail address or a first name.
       if (profile.username) {
         // The stored identifier is validated lowercase; resource servers
         // compare the claim case-insensitively, so emit one canonical form.
         claims.preferred_username = profile.username.toLowerCase();
-      } else if (profile.email) {
-        claims.preferred_username = profile.email.split("@")[0];
-      } else if (givenName) {
-        claims.preferred_username = givenName.toLowerCase();
       }
       if (profile.company) claims.company = profile.company;
       if (profile.image) claims.picture = profile.image;
       claims.age_verified = profile.ageVerified === true;
+      claims.card_verified = profile.cardVerified === true;
       if (profile.middleName) claims.middle_name = profile.middleName;
       if (profile.profileUrl) claims.profile = profile.profileUrl;
       if (profile.website) claims.website = profile.website;

@@ -23,6 +23,15 @@ export function withResourceWebhookSecret<
   };
 }
 
+/** Owner-facing views omit the webhook secret entirely. */
+export function withoutResourceWebhookSecret<
+  T extends { resourceWebhookSecret: string | null },
+>(app: T): Omit<T, "resourceWebhookSecret"> {
+  const { resourceWebhookSecret: _hidden, ...rest } = app;
+  void _hidden;
+  return rest;
+}
+
 /**
  * Reserved JWT claim names that MUST NOT be overridden via per-application
  * metadata. These are managed by the OAuth provider itself.

@@ -405,6 +405,46 @@ describe("pool semantics", () => {
     ]);
   });
 
+  it("narrows a token's entitlements to an organization, to personal shares, or not at all", async () => {
+    const organizationId = await seedPool();
+    const orgResourceId = await seedResource("model-org", "application");
+    const userResource = await seedResource("model-user", "application");
+    await db.insert(resourceGrants).values([
+      {
+        resourceId: orgResourceId,
+        subjectType: "organization",
+        subjectId: organizationId,
+        permission: "read",
+        createdBy: userId,
+      },
+      {
+        resourceId: userResource,
+        subjectType: "user",
+        subjectId: userId,
+        permission: "read",
+        createdBy: userId,
+      },
+    ]);
+    const modelsFor = async (pool?: string) => {
+      const res = await handle.app.inject({
+        method: "POST",
+        url: "/api/internal/gateway/entitlements",
+        headers: {
+          authorization: `Bearer ${MACHINE_TOKEN}`,
+          "content-type": "application/json",
+        },
+        payload: { token: bearer, ...(pool === undefined ? {} : { pool }) },
+      });
+      expect(res.statusCode).toBe(200);
+      return (res.json().models as string[]).sort();
+    };
+
+    expect(await modelsFor()).toEqual(["model-org", "model-owned", "model-user"]);
+    expect(await modelsFor(organizationId)).toEqual(["model-org", "model-owned"]);
+    expect(await modelsFor("@user")).toEqual(["model-owned", "model-user"]);
+    expect(await modelsFor("org-not-mine")).toEqual(["model-owned"]);
+  });
+
   it("refuses a pool key once the user leaves the organization", async () => {
     const organizationId = await seedPool();
     const pool = await createKey(organizationId);

@@ -162,10 +162,34 @@ describe("gateway entitlements by token introspection", () => {
       "gateway:entitlements:read",
     );
     expect(mockVerifyBearer).toHaveBeenCalledWith(TOKEN);
-    expect(mockListEntitlements).toHaveBeenCalledWith("user_abc", {
-      id: APP_ID,
-      slug: "consumer-app",
-    });
+    expect(mockListEntitlements).toHaveBeenCalledWith(
+      "user_abc",
+      { id: APP_ID, slug: "consumer-app" },
+      {},
+    );
+  });
+
+  it("narrows the entitlements to the pool the hook forwards", async () => {
+    await introspect({ token: TOKEN, pool: "org_1" });
+    await introspect({ token: TOKEN, pool: "@user" });
+    expect(mockListEntitlements).toHaveBeenNthCalledWith(
+      1,
+      "user_abc",
+      { id: APP_ID, slug: "consumer-app" },
+      { pool: "org_1" },
+    );
+    expect(mockListEntitlements).toHaveBeenNthCalledWith(
+      2,
+      "user_abc",
+      { id: APP_ID, slug: "consumer-app" },
+      { pool: "@user" },
+    );
+  });
+
+  it("refuses a malformed pool", async () => {
+    const res = await introspect({ token: TOKEN, pool: "org 1/../x" });
+    expect(res.statusCode).toBe(400);
+    expect(mockListEntitlements).not.toHaveBeenCalled();
   });
 
   it("signs a decision for that user and application, handed to the caller", async () => {

@@ -62,6 +62,7 @@ import {
   updateResource,
 } from "../services/resources/registry.js";
 import { removeResource } from "../services/resources/resource-deletion.js";
+import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 import { linkResourceToGatewayObject } from "../services/gateway-inventory.js";
 import { buildSshValidationCommand } from "../services/ssh/targets.js";
 import { getResourceScheme } from "../services/resources/scheme-service.js";
@@ -87,6 +88,7 @@ const accessibleQuerySchema = z
   .object({
     scheme: z.string().regex(RESOURCE_SCHEME_RE).optional(),
     applicationId: z.string().uuid().optional(),
+    pool: z.string().regex(POOL_PATTERN).optional(),
   })
   .strict();
 
@@ -375,6 +377,7 @@ export async function userResourceRoutes(
         subjectId: userId,
         scheme: query.scheme,
         caller: caller.application ?? undefined,
+        ...(query.pool !== undefined ? { pool: query.pool } : {}),
       });
       await reply.send({
         resources: query.applicationId

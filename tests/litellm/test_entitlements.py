@@ -127,6 +127,24 @@ class Resolver(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other.models, ("o",))
         self.assertEqual(len(entitlement_calls(client)), 2)
 
+    async def test_a_pool_is_forwarded_and_cached_apart(self) -> None:
+        resolver, client = self.resolver(
+            [
+                FakeResponse(200, body(models=("a",))),
+                FakeResponse(200, body(models=("b",))),
+            ]
+        )
+        whole = await resolver.resolve("token-a", "user-1", "acme")
+        pooled = await resolver.resolve("token-a", "user-1", "acme", "org_1")
+        again = await resolver.resolve("token-a", "user-1", "acme", "org_1")
+        self.assertEqual(whole.models, ("a",))
+        self.assertEqual(pooled.models, ("b",))
+        self.assertEqual(again.models, ("b",))
+        calls = entitlement_calls(client)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][2]["json"], {"token": "token-a"})
+        self.assertEqual(calls[1][2]["json"], {"token": "token-a", "pool": "org_1"})
+
     async def test_cache_expires(self) -> None:
         now = [1000.0]
         resolver, client = self.resolver(

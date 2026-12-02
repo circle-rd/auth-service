@@ -79,6 +79,13 @@ MCP_SERVER_ROUTE_RE = re.compile(r"^/(?!(?i:v1)/)[^/]+/mcp(/.*)?$")
 PERSONAL_KEY_RE = re.compile(r"^cgk_[A-Za-z0-9_-]{43}$")
 DISCOVERY_ROUTES = frozenset({"/v1/agents", "/v1/mcp/server"})
 
+# A user token may ask to work inside one context: `worldwide` (the default),
+# `mine` (what was shared with the person alone) or `org:<id>`. Personal keys
+# carry their own pool and ignore it.
+CONTEXT_HEADER = "x-circle-context"
+CONTEXT_ORG_RE = re.compile(r"^org:([A-Za-z0-9_-]{1,128})$")
+USER_GRANTS_POOL = "@user"
+
 _keys: dict[str, jwt.PyJWK] = {}
 _last_fetch = 0.0
 _lock = asyncio.Lock()
@@ -100,6 +107,23 @@ def _is_client_route(path: str, method: str) -> bool:
     return RouteChecks.is_llm_api_route(route=path) or bool(
         MCP_SERVER_ROUTE_RE.match(path)
     )
+
+
+def _requested_pool(raw: str | None) -> str | None:
+    """The pool a user token asks for, None for the whole network."""
+    if raw is None or raw in ("", "worldwide"):
+        return None
+    if raw == "mine":
+        return USER_GRANTS_POOL
+    match = CONTEXT_ORG_RE.match(raw)
+    if match is None:
+        raise ProxyException(
+            message="Invalid context",
+            type="invalid_request_error",
+            param=CONTEXT_HEADER,
+            code=400,
+        )
+    return match.group(1)
 
 
 async def _signing_key(kid: str) -> jwt.PyJWK:
@@ -285,7 +309,10 @@ async def user_api_key_auth(
 
     try:
         entitlements = await resolver().resolve(
-            api_key, claims["sub"], claims["azp"]
+            api_key,
+            claims["sub"],
+            claims["azp"],
+            _requested_pool(request.headers.get(CONTEXT_HEADER)),
         )
     except EntitlementsDenied:
         raise ProxyException(

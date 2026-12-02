@@ -388,6 +388,24 @@ describe("user resource routes confined to the bearer's application", () => {
     );
   });
 
+  it("narrows the list to a pool and refuses a malformed one", async () => {
+    mockListAccessible.mockResolvedValue([]);
+    await app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?pool=org_1",
+    });
+    expect(mockListAccessible).toHaveBeenCalledWith(
+      expect.objectContaining({ pool: "org_1" }),
+    );
+    mockListAccessible.mockClear();
+    const refused = await app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?pool=a%20b",
+    });
+    expect(refused.statusCode).toBe(400);
+    expect(mockListAccessible).not.toHaveBeenCalled();
+  });
+
   it("hides a resource of another application as not found", async () => {
     mockGetResource.mockResolvedValue({
       id: RESOURCE,

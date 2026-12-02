@@ -126,6 +126,24 @@ class PostCustomAuthChecks(unittest.TestCase):
         self.assertTrue(litellm.enable_post_custom_auth_checks)
 
 
+class RequestedContext(unittest.TestCase):
+    def test_the_network_is_the_default(self) -> None:
+        for raw in (None, "", "worldwide"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(custom_auth._requested_pool(raw))
+
+    def test_personal_shares_and_an_organization_name_their_pool(self) -> None:
+        self.assertEqual(custom_auth._requested_pool("mine"), "@user")
+        self.assertEqual(custom_auth._requested_pool("org:org_1-a"), "org_1-a")
+
+    def test_anything_else_is_refused(self) -> None:
+        for raw in ("org:", "org:a b", "org:../x", "@user", "Mine", "org:" + "a" * 129):
+            with self.subTest(raw=raw):
+                with self.assertRaises(custom_auth.ProxyException) as raised:
+                    custom_auth._requested_pool(raw)
+                self.assertEqual(raised.exception.code, "400")
+
+
 class EntitlementIdentity(unittest.TestCase):
     def test_accepts_eddsa_and_es256_tokens(self) -> None:
         self.assertIn("EdDSA", custom_auth.ALGORITHMS)

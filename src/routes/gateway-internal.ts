@@ -13,6 +13,7 @@ import { modelFactsBodySchema } from "../services/model-facts.js";
 import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
 import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
 import { signDecision } from "../services/resources/decision-token.js";
+import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 
 const INTERNAL_RATE_LIMIT = {
   rateLimit: { max: 6000, timeWindow: "1 minute" },
@@ -23,7 +24,10 @@ const INVENTORY_NOTIFY_RATE_LIMIT = {
 };
 
 const entitlementsBodySchema = z
-  .object({ token: z.string().min(20).max(8192) })
+  .object({
+    token: z.string().min(20).max(8192),
+    pool: z.string().regex(POOL_PATTERN).optional(),
+  })
   .strict();
 
 const personalKeyBodySchema = z.object({ key: z.string() }).strict();
@@ -46,7 +50,7 @@ export async function gatewayInternalRoutes(
         req.headers.authorization,
         "gateway:entitlements:read",
       );
-      const { token } = entitlementsBodySchema.parse(req.body);
+      const { token, pool } = entitlementsBodySchema.parse(req.body);
       const verified = await verifyBearerAccessToken(token);
       if (!verified) throw ERR.AUTH_001("Invalid or expired access token");
       if (verified.userId === null) {
@@ -70,7 +74,11 @@ export async function gatewayInternalRoutes(
         clientId: application.slug,
         decisionId,
         expiresAt: expiresAt.toISOString(),
-        ...(await listGatewayEntitlements(verified.userId, caller)),
+        ...(await listGatewayEntitlements(
+          verified.userId,
+          caller,
+          pool !== undefined ? { pool } : {},
+        )),
       });
     },
   );

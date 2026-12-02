@@ -285,14 +285,22 @@ class EntitlementResolver:
             return self._token
 
     async def resolve(
-        self, user_token: str, subject_id: str, client_id: str
+        self,
+        user_token: str,
+        subject_id: str,
+        client_id: str,
+        pool: str | None = None,
     ) -> Entitlements:
         """Decide for the token's person and application.
 
         `subject_id` and `client_id` are what the hook verified itself; the
-        answer must name the same pair, otherwise it is refused.
+        answer must name the same pair, otherwise it is refused. `pool` narrows
+        the answer to one organization or to what was shared with the person
+        alone; auth-service checks the membership, the hook never does.
         """
-        key = hashlib.sha256(user_token.encode("utf-8")).hexdigest()
+        key = hashlib.sha256(
+            f"{pool or ''}\n{user_token}".encode("utf-8")
+        ).hexdigest()
         now = self._clock()
         cached = self._cache.get(key)
         if cached is not None and now < cached[1]:
@@ -305,7 +313,10 @@ class EntitlementResolver:
             try:
                 resp = await self._http().post(
                     f"{self._auth_url}/api/internal/gateway/entitlements",
-                    json={"token": user_token},
+                    json={
+                        "token": user_token,
+                        **({"pool": pool} if pool is not None else {}),
+                    },
                     headers={"Authorization": f"Bearer {token}"},
                 )
             except httpx.HTTPError as err:

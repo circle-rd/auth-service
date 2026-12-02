@@ -29,10 +29,15 @@ interface BatchAccessContext {
   organizationIds: Set<string>;
   planIds: Map<string, Set<string>>;
   grants: Map<string, ResourceGrantRow[]>;
-  // Set when the key is narrowed to one organization: only that organization's
-  // grants apply, never user, everyone or plan grants.
+  // Set when the view is narrowed: to one organization (only its grants apply, never
+  // user, everyone or plan grants) or to USER_GRANTS_POOL (only grants made to the person).
   pool: string | null;
 }
+
+/** Pool value for "what was shared with me alone"; not a valid organization id. */
+export const USER_GRANTS_POOL = "@user";
+
+export const POOL_PATTERN = /^(@user|[A-Za-z0-9_-]{1,128})$/;
 
 function schemeKey(applicationId: string, scheme: string): string {
   return `${applicationId}\u0000${scheme}`;
@@ -44,6 +49,11 @@ function grantApplies(
   resource: ResourceView,
   context: BatchAccessContext,
 ): boolean {
+  if (context.pool === USER_GRANTS_POOL) {
+    return (
+      grant.subjectType === "user" && grant.subjectId === context.subjectId
+    );
+  }
   if (context.pool !== null) {
     return (
       grant.subjectType === "organization" &&

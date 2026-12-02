@@ -41,6 +41,11 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- `GET /api/user/accessible-resources` and `POST /api/internal/gateway/entitlements` accept a
+  `pool`: an organization id narrows the answer to the resources the person owns plus those
+  shared with that organization, `@user` to those shared with the person alone. The LiteLLM hook
+  forwards it from the `x-circle-context` header of a user token (`worldwide`, `mine`,
+  `org:<id>`); personal gateway keys keep their own pool.
 - Team deletion. `DELETE /api/user/organizations/:id` deletes a team and every grant naming
   it. Allowed for a platform admin, a superadmin or the team owner; companies stay on the admin
   surface. Active organization sessions are cleared.

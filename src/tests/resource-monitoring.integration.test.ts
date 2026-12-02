@@ -202,6 +202,49 @@ describe("resource monitoring", () => {
     expect(guest.used).toMatchObject({ calls: 2, totalTokens: 20, costUsd: "0.40" });
   });
 
+  it("counts usage of a resource registered elsewhere through the calling application", async () => {
+    const seeded = await seed();
+    const [catalogue] = await db
+      .insert(applications)
+      .values({ name: "Catalogue", slug: "catalogue", isActive: true })
+      .returning();
+    if (!catalogue) throw new Error("catalogue seed failed");
+    const record = (clientId: string, requestId: string) =>
+      db.insert(resourceUsageRecords).values({
+        occurredAt: new Date(),
+        resourceId: seeded.resource.id,
+        uri: seeded.resource.uri,
+        scheme: "gine",
+        ownerType: "user",
+        ownerId: "owner",
+        subjectType: "user",
+        subjectId: "guest",
+        clientId,
+        applicationId: catalogue.id,
+        requestId,
+        promptTokens: 3,
+        completionTokens: 0,
+        totalTokens: 3,
+        costUsd: "0",
+        usageSource: "provider",
+      });
+    await record("app-a", "through-app-a");
+    await record("other-client", "through-another-client");
+
+    const owner = await getUserActivity("owner", seeded.appId, "7d");
+    expect(owner.shared).toMatchObject({ allow: 1, totalTokens: 3 });
+    expect(owner.shared.topResources).toEqual([
+      { uri: seeded.resource.uri, scheme: "gine", calls: 1 },
+    ]);
+  });
+
+  it("refuses the activity of an unknown application", async () => {
+    await seed();
+    await expect(
+      getUserActivity("owner", "00000000-0000-4000-8000-000000000000", "7d"),
+    ).rejects.toMatchObject({ code: "APP_002" });
+  });
+
   it("windows the activity on an explicit closed month", async () => {
     const seeded = await seed();
     await usage(seeded, "guest", 10, "0.1", new Date("2026-01-10T12:00:00.000Z"));

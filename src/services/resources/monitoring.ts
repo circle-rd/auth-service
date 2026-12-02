@@ -7,11 +7,14 @@ import {
   lt,
   lte,
   ne,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { user as userTable } from "../../db/auth-schema.js";
+import { applications } from "../../db/schema.js";
+import { ERR } from "../../errors.js";
 import {
   resourceAccessEvents,
   resourceUsageRecords,
@@ -301,8 +304,24 @@ async function queryUserActivity(
   window: ActivityWindow,
 ): Promise<UserActivity> {
   const { days, since, until, anchor } = window;
-  const sharedUsageWhere = and(
+  // A resource registered in another application (the catalogue) and shared
+  // with this one is consumed through it: the client names the calling app.
+  const [application] = await db
+    .select({ slug: applications.slug })
+    .from(applications)
+    .where(eq(applications.id, applicationId))
+    .limit(1);
+  if (!application) throw ERR.APP_002();
+  const usageInApplication = or(
     eq(resourceUsageRecords.applicationId, applicationId),
+    eq(resourceUsageRecords.clientId, application.slug),
+  );
+  const accessInApplication = or(
+    eq(resourceAccessEvents.applicationId, applicationId),
+    eq(resourceAccessEvents.clientId, application.slug),
+  );
+  const sharedUsageWhere = and(
+    usageInApplication,
     eq(resourceUsageRecords.ownerType, "user"),
     eq(resourceUsageRecords.ownerId, userId),
     ne(resourceUsageRecords.subjectId, userId),
@@ -310,7 +329,7 @@ async function queryUserActivity(
     lte(resourceUsageRecords.occurredAt, until),
   );
   const sharedDeniedWhere = and(
-    eq(resourceAccessEvents.applicationId, applicationId),
+    accessInApplication,
     eq(resourceAccessEvents.ownerType, "user"),
     eq(resourceAccessEvents.ownerId, userId),
     ne(resourceAccessEvents.subjectId, userId),
@@ -319,7 +338,7 @@ async function queryUserActivity(
     lte(resourceAccessEvents.occurredAt, until),
   );
   const usedWhere = and(
-    eq(resourceUsageRecords.applicationId, applicationId),
+    usageInApplication,
     eq(resourceUsageRecords.subjectId, userId),
     gte(resourceUsageRecords.occurredAt, since),
     lte(resourceUsageRecords.occurredAt, until),

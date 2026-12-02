@@ -142,6 +142,10 @@ All notable changes to auth-service are documented in this file. The format foll
 
 - Console: creating an organisation, plan, application or everyone grant from the resource
   grant dialog failed with a validation error because the form sent `subjectEmail: null`.
+- `GET /api/user/resource-activity` counts the usage of a resource registered in another
+  application (such as the catalogue) when it was consumed through the requested application,
+  and answers `404 APP_002` for an unknown application. Before, owners saw no activity on
+  shared relay models.
 
 ## [0.3.0] - 2026-11-22
 

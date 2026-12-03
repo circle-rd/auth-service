@@ -501,6 +501,12 @@ export interface GatewayUsageTotals {
   tokensOut: number;
 }
 
+export interface GatewayUsageTotal extends GatewayUsageTotals {
+  /** Provider cost of prompt and completion tokens at the mirrored tariff. */
+  costUsdIn: string;
+  costUsdOut: string;
+}
+
 export interface GatewayUsageDay extends GatewayUsageTotals {
   date: string;
 }
@@ -547,7 +553,7 @@ export interface GatewayUsage {
   range: StatsRange | "custom";
   from?: string;
   to?: string;
-  total: GatewayUsageTotals;
+  total: GatewayUsageTotal;
   spend: GatewayUsageSpend;
   daily: GatewayUsageDay[];
   models: GatewayUsageModel[];
@@ -593,6 +599,7 @@ async function queryGatewayUsage(
     spendDailyRows,
     spendOriginRows,
     spendDayOriginRows,
+    costSplitRows,
   ] = await Promise.all([
     rows<GatewayUsageDay>(
       sql`SELECT ${day} AS date, COUNT(*)::int AS calls,
@@ -686,6 +693,23 @@ async function queryGatewayUsage(
           GROUP BY date, origin, a.id, a.name, a.slug
           ORDER BY date ASC, SUM(t.amount) ASC`,
     ),
+    rows<{ costUsdIn: string; costUsdOut: string }>(
+      sql`SELECT COALESCE(SUM(
+                 u.prompt_tokens * COALESCE((g.metadata->'pricing'->>'inputPerToken')::numeric, 0)
+               ), 0)::text AS "costUsdIn",
+               COALESCE(SUM(
+                 u.completion_tokens * COALESCE((g.metadata->'pricing'->>'outputPerToken')::numeric, 0)
+               ), 0)::text AS "costUsdOut"
+          FROM resource_usage_records u
+          LEFT JOIN LATERAL (
+            SELECT metadata FROM gateway_objects candidate
+            WHERE candidate.kind = 'model'
+              AND candidate.object_name = substring(u.uri FROM '://(.*)$')
+            ORDER BY candidate.is_active DESC, candidate.last_seen_at DESC
+            LIMIT 1
+          ) g ON true
+          WHERE ${where}`,
+    ),
   ]);
 
   const daily = denseDailySeries(
@@ -715,7 +739,11 @@ async function queryGatewayUsage(
     range: window.label,
     ...(window.from === undefined ? {} : { from: window.from }),
     ...(window.to === undefined ? {} : { to: window.to }),
-    total,
+    total: {
+      ...total,
+      costUsdIn: costSplitRows[0]?.costUsdIn ?? "0",
+      costUsdOut: costSplitRows[0]?.costUsdOut ?? "0",
+    },
     spend: {
       totalMicroEur: String(spendTotalRows[0]?.total ?? "0"),
       daily: spendDailyRows,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../errors.js";
-import { usdToMicroEur } from "./pricing.js";
+import { providerEarningsMicroEur, usdToMicroEur } from "./pricing.js";
 
 const pricing = (rate: string, marginPercent = 0) => ({
   usdToEurRate: rate,
@@ -72,5 +72,21 @@ describe("usdToMicroEur", () => {
     expect(failure(() => usdToMicroEur(cost, pricing("1"))).code).toBe(
       "WAL_004",
     );
+  });
+});
+
+describe("providerEarningsMicroEur", () => {
+  it("converts the provider cost at the platform rate without margin", () => {
+    expect(providerEarningsMicroEur("0.001352", "0.92")).toBe(1_244n);
+    expect(providerEarningsMicroEur("1", "0.92")).toBe(920_000n);
+  });
+
+  it("rounds half up and may round a tiny cost to zero", () => {
+    expect(providerEarningsMicroEur("0.0000005", "1")).toBe(1n);
+    expect(providerEarningsMicroEur("0.0000004", "1")).toBe(0n);
+  });
+
+  it("stays exact on decimal costs", () => {
+    expect(providerEarningsMicroEur("0.000123456789012345", "1")).toBe(123n);
   });
 });

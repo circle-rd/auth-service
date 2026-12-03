@@ -41,6 +41,14 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- Provider settlement. Closed months credit each provider wallet with the
+  provider cost at the platform exchange rate and no platform margin. When the
+  cashable provider balance exceeds 10 EUR, a payout is prepared that leaves
+  1 EUR in the wallet, so no cent rounding is applied to the remaining balance.
+  Settlement is idempotent per month and runs at startup then every six hours.
+- `GET /api/user/gateway-usage` reports the provider cost split between prompt
+  and completion tokens, so consumers see distinct average input and output
+  prices while zero-price tokens remain in the denominator.
 - `GET /api/user/accessible-resources` and `POST /api/internal/gateway/entitlements` accept a
   `pool`: an organization id narrows the answer to the resources the person owns plus those
   shared with that organization, `@user` to those shared with the person alone. The LiteLLM hook

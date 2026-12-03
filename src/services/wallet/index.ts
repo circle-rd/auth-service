@@ -36,6 +36,13 @@ export {
   updatePricingSettings,
 } from "./pricing-settings.js";
 export { recordUsage } from "./usage.js";
+export {
+  previousMonthKey,
+  prepareProviderPayout,
+  settleProviderMonth,
+  startProviderSettlementSweeper,
+} from "./provider-settlement.js";
+export type { ProviderSettlementResult } from "./provider-settlement.js";
 export { listGatewayUsage } from "./reconciliation.js";
 export {
   getAdminWalletStats,

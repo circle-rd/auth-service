@@ -183,15 +183,16 @@ describe("resource monitoring", () => {
     await event(seeded, "guest", "deny", "no_grant");
 
     const owner = await getUserActivity("owner", seeded.appId, "7d");
+    // Provider metrics cover every call to the owner's resources, the owner's own included.
     expect(owner.shared).toMatchObject({
-      allow: 2,
+      allow: 3,
       deny: 1,
-      totalTokens: 20,
-      costUsd: "0.40",
+      totalTokens: 27,
+      costUsd: "0.50",
     });
     expect(owner.shared.topResources[0]).toMatchObject({
       uri: "gine://project_1",
-      calls: 2,
+      calls: 3,
     });
     expect(owner.shared).not.toHaveProperty("topSubjects");
     expect(owner.shared).not.toHaveProperty("recent");
@@ -202,7 +203,7 @@ describe("resource monitoring", () => {
     expect(guest.used).toMatchObject({ calls: 2, totalTokens: 20, costUsd: "0.40" });
   });
 
-  it("counts usage of a resource registered elsewhere through the calling application", async () => {
+  it("counts a resource registered elsewhere for its owner, and for the user only through the calling application", async () => {
     const seeded = await seed();
     const [catalogue] = await db
       .insert(applications)
@@ -232,10 +233,13 @@ describe("resource monitoring", () => {
     await record("other-client", "through-another-client");
 
     const owner = await getUserActivity("owner", seeded.appId, "7d");
-    expect(owner.shared).toMatchObject({ allow: 1, totalTokens: 3 });
+    expect(owner.shared).toMatchObject({ allow: 2, totalTokens: 6 });
     expect(owner.shared.topResources).toEqual([
-      { uri: seeded.resource.uri, scheme: "gine", calls: 1 },
+      { uri: seeded.resource.uri, scheme: "gine", calls: 2 },
     ]);
+
+    const guest = await getUserActivity("guest", seeded.appId, "7d");
+    expect(guest.used).toMatchObject({ calls: 1, totalTokens: 3 });
   });
 
   it("refuses the activity of an unknown application", async () => {

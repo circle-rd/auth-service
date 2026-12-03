@@ -49,6 +49,7 @@ export async function cleanDb(): Promise<void> {
       billing_payment_methods,
       wallet_account_events,
       wallet_transactions,
+      wallet_pricing_settings,
       wallet_accounts,
       consumption_aggregates,
       consumption_entries,

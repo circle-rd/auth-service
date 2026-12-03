@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type Stripe from "stripe";
 import { stripe } from "../services/stripe.js";
 import { stripeIdOf } from "../services/stripe-ids.js";
+import { auth } from "../auth.js";
 import { config } from "../config.js";
 import { ERR } from "../errors.js";
 import { db } from "../db/index.js";
@@ -23,6 +24,7 @@ import {
   completeCardValidation,
   forgetSavedCard,
 } from "../services/billing/payment-methods.js";
+import { markCardVerified } from "../services/card-verification.js";
 
 export async function stripeWebhookRoutes(
   fastify: FastifyInstance,
@@ -156,7 +158,13 @@ export async function stripeWebhookRoutes(
             session.mode === "setup" &&
             session.metadata?.purpose === CARD_VALIDATION_PURPOSE
           ) {
-            await completeCardValidation(session);
+            const verifiedUserId = await completeCardValidation(session);
+            if (verifiedUserId !== null) {
+              await markCardVerified(
+                (await auth.$context).internalAdapter,
+                verifiedUserId,
+              );
+            }
           } else {
             await handleWalletStripeEvent(event);
           }

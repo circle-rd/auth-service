@@ -67,6 +67,12 @@ export const applications = pgTable(
     // Every application starts in demo; only an administrator switches it to
     // production.
     demoMode: boolean("demo_mode").notNull().default(true),
+    // Platform roles this application's machine client may grant or revoke
+    // (`users:roles:grant`). Superadmin-set; capped by `GRANTABLE_ROLES`.
+    grantableRoles: text("grantable_roles").array().notNull().default([]),
+    // Set while the platform keeps the application suspended: the owner cannot
+    // re-enable it, only the platform lifts the suspension.
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     // Account that created the application, as organizations record theirs.
     // Nullable: applications provisioned by scripts have no creator.
     createdBy: text("created_by").references(() => user.id, {
@@ -99,6 +105,59 @@ export const applications = pgTable(
     check(
       "applications_billing_mode_check",
       sql`${t.billingMode} IN ('none', 'delegated')`,
+    ),
+  ],
+);
+
+// Per-user limits an operator or a trusted machine client adjusts. A missing
+// row means the instance default applies.
+export const userLimits = pgTable(
+  "user_limits",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: integer("value").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.key] }),
+    check("user_limits_key_check", sql`${t.key} IN ('max_demo_apps')`),
+    check("user_limits_value_check", sql`${t.value} >= 0`),
+  ],
+);
+
+// Audit of the privileged changes a machine client makes (roles, limits,
+// application state). The caller is the client id at the time of the call.
+export const machineActionEvents = pgTable(
+  "machine_action_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    clientId: text("client_id").notNull(),
+    action: text("action").notNull(),
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    detail: jsonb("detail").notNull().default({}),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("machine_action_events_subject_idx").on(
+      t.subjectType,
+      t.subjectId,
+      t.createdAt,
+    ),
+    check(
+      "machine_action_events_subject_type_check",
+      sql`${t.subjectType} IN ('user', 'application')`,
     ),
   ],
 );

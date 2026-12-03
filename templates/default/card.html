@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="<%= it.LOCALE %>">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title><%= it.APPLICATION_NAME %></title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    :root {
+      --bg: #f4f4f5; --surface: rgba(255,255,255,0.9); --border: rgba(212,212,216,0.7);
+      --text: #09090b; --text-muted: #71717a; --primary: #2563eb; --primary-hover: #3b82f6;
+      --danger: #ef4444; --radius: 7px; --radius-xl: 12px;
+      --shadow-lg: 0 8px 24px rgba(0,0,0,.08), 0 2px 6px rgba(0,0,0,.04);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #09090b; --surface: rgba(24,24,27,0.6); --border: rgba(63,63,70,0.4);
+        --text: #fafafa; --text-muted: #a1a1aa; --danger: #f87171;
+        --shadow-lg: 0 8px 32px rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.3);
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); min-height: 100svh;
+      display: flex; align-items: center; justify-content: center;
+      padding: 1.5rem 1rem; -webkit-font-smoothing: antialiased;
+    }
+    .auth-container { width: 100%; max-width: 24rem; display: flex; flex-direction: column; align-items: center; }
+    .auth-header { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; margin-bottom: 1.75rem; text-align: center; }
+    .brand-logo { max-height: 2.5rem; max-width: 12rem; }
+    .billing-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.02em; }
+    .billing-app { font-size: 0.8125rem; color: var(--text-muted); }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius-xl); padding: 1.5rem; width: 100%;
+      box-shadow: var(--shadow-lg);
+    }
+    .saved { display: flex; justify-content: space-between; gap: 0.75rem; font-size: 0.875rem; }
+    .muted { color: var(--text-muted); font-size: 0.8125rem; }
+    .btn {
+      display: flex; justify-content: center; align-items: center; width: 100%;
+      margin-top: 1.25rem; padding: 0.5625rem 1rem; border-radius: var(--radius);
+      background: var(--primary); color: #fff; border: 1px solid transparent;
+      font-size: 0.9375rem; font-weight: 600; font-family: inherit; cursor: pointer;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn[disabled] { opacity: 0.6; cursor: default; }
+    #card-error { margin-top: 1rem; color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="auth-container">
+    <div class="auth-header">
+      <% if (it.LOGO_URL) { %>
+        <img class="brand-logo" src="<%= it.LOGO_URL %>" alt="<%= it.APP_NAME %>" />
+      <% } %>
+      <h1 class="billing-title">Card verification</h1>
+      <p class="billing-app"><%= it.APPLICATION_NAME %></p>
+    </div>
+    <div class="card">
+      <% if (it.CARD) { %>
+      <p class="saved">
+        <span><%= it.CARD.brand %> &bull;&bull;&bull;&bull; <%= it.CARD.last4 %></span>
+        <span class="muted"><%= it.CARD.expMonth %>/<%= it.CARD.expYear %></span>
+      </p>
+      <p class="muted" style="margin-top:0.5rem">This card is verified. No charge was made.</p>
+      <% } else { %>
+      <p class="muted">Register a card to verify your account. No charge is made.</p>
+      <% } %>
+      <% if (it.CARD_AVAILABLE) { %>
+      <button class="btn" type="button" id="verify" data-app="<%= it.APP_SLUG %>" data-return-to="<%= it.RETURN_TO %>">
+        <%= it.CARD ? "Replace my card" : "Verify my card" %>
+      </button>
+      <% } else { %>
+      <p class="muted" style="margin-top:1rem">Card verification is not available right now.</p>
+      <% } %>
+      <p class="muted" id="card-error" role="alert" hidden></p>
+    </div>
+  </div>
+  <script>
+    // The Checkout is created by a POST on the signed-in session; the response
+    // carries the Stripe-hosted URL the browser is sent to.
+    (function () {
+      var button = document.getElementById("verify");
+      if (!button) return;
+      var errorBox = document.getElementById("card-error");
+      function fail(message) {
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+        button.disabled = false;
+      }
+      button.addEventListener("click", function () {
+        button.disabled = true;
+        errorBox.hidden = true;
+        var body = { clientId: button.getAttribute("data-app") };
+        var returnTo = button.getAttribute("data-return-to");
+        if (returnTo) body.returnTo = returnTo;
+        fetch("/api/user/billing/payment-method/checkout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body)
+        }).then(function (res) {
+          return res.json().then(function (json) { return { ok: res.ok, json: json }; });
+        }).then(function (r) {
+          if (r.ok && r.json.url) { window.location.href = r.json.url; return; }
+          fail((r.json && r.json.error && r.json.error.message) || "The request could not be completed.");
+        }).catch(function () { fail("The request could not be completed."); });
+      });
+    })();
+  </script>
+</body>
+</html>

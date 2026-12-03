@@ -40,7 +40,8 @@ export type PageName =
   | "accept-invitation"
   | "subscribe"
   | "invoices"
-  | "billing-usage";
+  | "billing-usage"
+  | "card";
 
 /**
  * Path of the post-verification confirmation page, and the flows it can report.
@@ -168,6 +169,12 @@ const ERROR_COPY: Record<
     subtitle:
       "Your account is not allowed to use this application, so its billing is not shown. Ask an administrator for access.",
     badge: "No access",
+  },
+  BILLING_INVALID_RETURN: {
+    heading: "Invalid return address",
+    subtitle:
+      "The address to return to after payment is not one this application registered. Start again from the application.",
+    badge: "Invalid request",
   },
   server_error: {
     heading: "Something went wrong",

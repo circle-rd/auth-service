@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
+import type { DbExecutor } from "../credential-user.js";
 import {
   applications,
   appRoles,
@@ -23,8 +24,11 @@ export function isPlatformAdminActor(actor: ApplicationActor): boolean {
  * Applications a user owns: an active membership carrying the built-in
  * `admin` application role, the same ownership model as organizations.
  */
-export async function ownedApplicationIds(userId: string): Promise<string[]> {
-  const rows = await db
+export async function ownedApplicationIds(
+  userId: string,
+  exec: DbExecutor = db,
+): Promise<string[]> {
+  const rows = await exec
     .select({ applicationId: userApplications.applicationId })
     .from(userApplications)
     .innerJoin(
@@ -45,6 +49,62 @@ export async function ownedApplicationIds(userId: string): Promise<string[]> {
       ),
     );
   return [...new Set(rows.map((row) => row.applicationId))];
+}
+
+export async function countOwnedDemoApplications(
+  exec: DbExecutor,
+  userId: string,
+): Promise<number> {
+  // A new application is attached to its creator by a later transaction, so
+  // the creator column counts too: concurrent creations must see each other.
+  const created = await exec
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.createdBy, userId));
+  const ids = [
+    ...new Set([
+      ...(await ownedApplicationIds(userId, exec)),
+      ...created.map((row) => row.id),
+    ]),
+  ];
+  if (ids.length === 0) return 0;
+  const rows = await exec
+    .select({ id: applications.id })
+    .from(applications)
+    .where(and(inArray(applications.id, ids), eq(applications.demoMode, true)));
+  return rows.length;
+}
+
+export interface OwnedApplicationSummary {
+  id: string;
+  slug: string;
+  name: string;
+  demoMode: boolean;
+  isActive: boolean;
+  suspended: boolean;
+}
+
+export async function listOwnedApplicationSummaries(
+  userId: string,
+): Promise<OwnedApplicationSummary[]> {
+  const ids = await ownedApplicationIds(userId);
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({
+      id: applications.id,
+      slug: applications.slug,
+      name: applications.name,
+      demoMode: applications.demoMode,
+      isActive: applications.isActive,
+      suspendedAt: applications.suspendedAt,
+    })
+    .from(applications)
+    .where(inArray(applications.id, ids))
+    .orderBy(applications.createdAt);
+  return rows.map(({ suspendedAt, ...row }) => ({
+    ...row,
+    suspended: suspendedAt !== null,
+  }));
 }
 
 export async function listAccessibleApplications(

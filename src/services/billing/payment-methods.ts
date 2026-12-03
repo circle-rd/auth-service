@@ -9,6 +9,7 @@ import { stripeIdOf } from "../stripe-ids.js";
 import type { OwnerType } from "../owners.js";
 import { notifyWalletChanged } from "../wallet/events.js";
 import { getOrCreateBillingCustomer } from "./customers.js";
+import { withQueryParam } from "./return-to.js";
 
 export const CARD_VALIDATION_PURPOSE = "card_validation";
 
@@ -43,51 +44,36 @@ export async function getSavedCard(
   return row ?? null;
 }
 
-// Setup mode saves and verifies the card without charging it.
+// Setup mode saves and verifies the card without charging it. Stripe refuses a
+// setup Checkout that names neither `currency` nor `payment_method_types`; only
+// cards are kept, so the type list is the right one.
 export async function createCardValidationCheckout(
   userId: string,
+  returnTo?: string,
 ): Promise<{ url: string }> {
   if (!stripe) throw ERR.BIL_001();
   const customer = await getOrCreateBillingCustomer("user", userId);
   const metadata = { purpose: CARD_VALIDATION_PURPOSE, userId };
-  const returnUrl = `${config.betterAuth.url}/profile`;
+  const returnUrl = returnTo ?? `${config.betterAuth.url}/profile`;
   const session = await stripe.checkout.sessions.create({
     mode: "setup",
+    payment_method_types: ["card"],
     customer: customer.stripeCustomerId,
     client_reference_id: userId,
     metadata,
     setup_intent_data: { metadata },
-    success_url: `${returnUrl}?card=success`,
-    cancel_url: `${returnUrl}?card=cancelled`,
+    success_url: withQueryParam(returnUrl, "card", "success"),
+    cancel_url: withQueryParam(returnUrl, "card", "cancelled"),
   });
   if (!session.url) throw ERR.SRV_001("Stripe returned no checkout URL");
   return { url: session.url };
 }
 
-// Keeps the card saved by a completed validation Checkout.
-export async function completeCardValidation(
-  session: Stripe.Checkout.Session,
-): Promise<void> {
-  if (!stripe) return;
-  const customerId = stripeIdOf(session.customer);
-  const setupIntentId = stripeIdOf(session.setup_intent);
-  if (!customerId || !setupIntentId) {
-    throw ERR.SRV_001(
-      "Card validation session has no customer or setup intent",
-    );
-  }
-  const setupIntent = await stripe.setupIntents.retrieve(setupIntentId);
-  const paymentMethodId = stripeIdOf(setupIntent.payment_method);
-  if (setupIntent.status !== "succeeded" || !paymentMethodId) return;
-  await saveCustomerCard(customerId, paymentMethodId);
-}
-
-// One card per owner: the others are detached at Stripe, the cache row is replaced.
-export async function saveCustomerCard(
+async function findCustomerOwner(
   stripeCustomerId: string,
-  paymentMethodId: string,
-): Promise<void> {
-  if (!stripe) throw ERR.BIL_001();
+): Promise<
+  Pick<typeof billingCustomers.$inferSelect, "ownerType" | "ownerId">
+> {
   const [owner] = await db
     .select({
       ownerType: billingCustomers.ownerType,
@@ -97,6 +83,43 @@ export async function saveCustomerCard(
     .where(eq(billingCustomers.stripeCustomerId, stripeCustomerId))
     .limit(1);
   if (!owner) throw ERR.SRV_001("Unknown Stripe customer");
+  return owner;
+}
+
+/**
+ * Keeps the card saved by a completed validation Checkout and returns the user
+ * it verifies, or null when the setup did not succeed. The user comes from the
+ * customer mapping, never from the session metadata.
+ */
+export async function completeCardValidation(
+  session: Stripe.Checkout.Session,
+): Promise<string | null> {
+  if (!stripe) return null;
+  const customerId = stripeIdOf(session.customer);
+  const setupIntentId = stripeIdOf(session.setup_intent);
+  if (!customerId || !setupIntentId) {
+    throw ERR.SRV_001(
+      "Card validation session has no customer or setup intent",
+    );
+  }
+  const owner = await findCustomerOwner(customerId);
+  if (owner.ownerType !== "user") {
+    throw ERR.SRV_001("Card validation customer does not belong to a user");
+  }
+  const setupIntent = await stripe.setupIntents.retrieve(setupIntentId);
+  const paymentMethodId = stripeIdOf(setupIntent.payment_method);
+  if (setupIntent.status !== "succeeded" || !paymentMethodId) return null;
+  await saveCustomerCard(customerId, paymentMethodId);
+  return owner.ownerId;
+}
+
+// One card per owner: the others are detached at Stripe, the cache row is replaced.
+export async function saveCustomerCard(
+  stripeCustomerId: string,
+  paymentMethodId: string,
+): Promise<void> {
+  if (!stripe) throw ERR.BIL_001();
+  const owner = await findCustomerOwner(stripeCustomerId);
 
   const method = await stripe.paymentMethods.retrieve(paymentMethodId);
   if (method.type !== "card" || !method.card) {

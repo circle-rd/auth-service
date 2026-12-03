@@ -7,6 +7,7 @@ import { applications } from "../../db/schema.js";
 import { ERR } from "../../errors.js";
 import { getCallerRole, requireAdmin } from "../../middleware.js";
 import { MACHINE_SCOPES } from "../../services/machine-scopes.js";
+import { GRANTABLE_ROLES } from "../../services/roles.js";
 import { revokeClientTokens } from "../../services/oauth-tokens.js";
 import { ADMIN_ROOM, publishEvent } from "../../services/event-bus.js";
 
@@ -16,6 +17,15 @@ const machineScopesSchema = z.object({
   scopes: z
     .array(z.enum(MACHINE_SCOPES))
     .transform((scopes) => [...new Set(scopes)]),
+});
+
+const grantableRolesSchema = z.object({
+  roles: z
+    .array(z.string())
+    .refine((roles) => roles.every((role) => GRANTABLE_ROLES.includes(role)), {
+      message: `roles must be among: ${GRANTABLE_ROLES.join(", ")}`,
+    })
+    .transform((roles) => [...new Set(roles)]),
 });
 
 async function findPrivateApplication(id: string) {
@@ -77,5 +87,36 @@ export async function applicationMachineScopesRoutes(
 
     publishEvent("application.changed", [ADMIN_ROOM]);
     await reply.send({ scopes });
+  });
+
+  // GET /api/admin/applications/:id/grantable-roles
+  fastify.get("/:id/grantable-roles", async (req, reply) => {
+    const { id } = idParamsSchema.parse(req.params);
+    const [app] = await db
+      .select({ roles: applications.grantableRoles })
+      .from(applications)
+      .where(eq(applications.id, id))
+      .limit(1);
+    if (!app) throw ERR.APP_002();
+    await reply.send({ roles: app.roles, grantable: GRANTABLE_ROLES });
+  });
+
+  // PUT /api/admin/applications/:id/grantable-roles
+  // Which platform roles the application's machine client may grant. Capped
+  // by GRANTABLE_ROLES, so an administration role can never be listed.
+  fastify.put("/:id/grantable-roles", async (req, reply) => {
+    if ((await getCallerRole(req)) !== "superadmin") {
+      throw ERR.AUTH_011("Only superadmins can change grantable roles");
+    }
+    const { id } = idParamsSchema.parse(req.params);
+    const { roles } = grantableRolesSchema.parse(req.body);
+    const [app] = await db
+      .update(applications)
+      .set({ grantableRoles: roles, updatedAt: new Date() })
+      .where(eq(applications.id, id))
+      .returning({ id: applications.id });
+    if (!app) throw ERR.APP_002();
+    publishEvent("application.changed", [ADMIN_ROOM]);
+    await reply.send({ roles });
   });
 }

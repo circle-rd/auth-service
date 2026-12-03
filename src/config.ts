@@ -212,6 +212,12 @@ const envSchema = z
     // Teams created by one user through the SDK. Counted per creator; the
     // quota is checked under a row lock, so concurrent requests cannot overshoot.
     TEAM_MAX_PER_USER: z.coerce.number().int().positive().default(10),
+    // Demo applications one non-admin user may own. Unset: unlimited. A per-user
+    // limit set through the machine API overrides it.
+    DEVELOPER_MAX_DEMO_APPS: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.coerce.number().int().min(0).max(1000).optional(),
+    ),
     // Comma-separated built-in resource schemes enabled on this deployment.
     // A scheme whose dedicated service/profile is absent stays disabled even
     // when applications enable it.
@@ -338,16 +344,6 @@ const envSchema = z
     // Stripe (optional — billing integration)
     STRIPE_SECRET_KEY: z.string().optional(),
     STRIPE_WEBHOOK_SECRET: z.string().optional(),
-
-    // Shared secret for signed callbacks from the onboarding backend. When
-    // unset, the internal landing routes are disabled (503).
-    LANDING_INTERNAL_SECRET: z.string().min(32).optional(),
-    LANDING_INTERNAL_MAX_SKEW_S: z.coerce
-      .number()
-      .int()
-      .min(10)
-      .max(3600)
-      .default(300),
 
     // Model Context Protocol server. Disabled by default: enabling it exposes
     // `/mcp` to OAuth bearer tokens carrying the MCP scopes.
@@ -576,6 +572,9 @@ export const config = {
   teams: {
     maxPerUser: parsed.data.TEAM_MAX_PER_USER,
   },
+  developer: {
+    maxDemoApps: parsed.data.DEVELOPER_MAX_DEMO_APPS ?? null,
+  },
   reverseAgent: {
     clientId: parsed.data.REVERSE_AGENT_CLIENT_ID,
     resource: parsed.data.REVERSE_AGENT_RESOURCE,
@@ -627,10 +626,6 @@ export const config = {
   stripe: {
     secretKey: parsed.data.STRIPE_SECRET_KEY,
     webhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET,
-  },
-  landing: {
-    internalSecret: parsed.data.LANDING_INTERNAL_SECRET,
-    maxSkewSeconds: parsed.data.LANDING_INTERNAL_MAX_SKEW_S,
   },
   mcp: {
     enabled: parsed.data.MCP_ENABLED,

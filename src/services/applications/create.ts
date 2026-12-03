@@ -17,6 +17,7 @@ import {
 } from "../../compat/scopes.js";
 import { ERR } from "../../errors.js";
 import { addCorsOrigin } from "../../runtime-config.js";
+import { assertDemoCapacity } from "../user-limits.js";
 import {
   assertAllowedResources,
   replaceClientResource,
@@ -130,6 +131,7 @@ export async function createApplication(
   );
 
   const [app] = await db.transaction(async (tx) => {
+    if (opts.ownerScoped) await assertDemoCapacity(tx, opts.creatorId);
     const rows = await tx
       .insert(applications)
       .values({

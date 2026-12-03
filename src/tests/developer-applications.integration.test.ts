@@ -186,3 +186,87 @@ describe("developer application routes", () => {
     expect(row).toBeUndefined();
   });
 });
+
+describe("developer application settings policy", () => {
+  const refused: Array<[string, Record<string, unknown>, number]> = [
+    ["skipConsent", { skipConsent: true }, 403],
+    ["a wallet scope", { allowedScopes: ["openid", "wallet:self:read"] }, 403],
+    [
+      "a back-channel logout URI",
+      { backchannelLogoutUri: "https://app.example.com/logout" },
+      403,
+    ],
+    ["relay model sharing", { autoShareRelayModels: true }, 403],
+    ["an insecure redirect URI", { redirectUris: ["http://app.example.com/cb"] }, 400],
+  ];
+
+  it.each(refused)("refuses %s on creation", async (_label, extra, status) => {
+    const developer = await signInAs("policy-create@example.com", "developer");
+    const res = await handle.app.inject({
+      method: "POST",
+      url: "/api/developer/applications",
+      headers: jsonHeaders(developer.cookie),
+      payload: { name: "Policy", slug: "policy-app", isPublic: false, ...extra },
+    });
+    expect(res.statusCode).toBe(status);
+    const rows = await db
+      .select({ id: applications.id })
+      .from(applications)
+      .where(eq(applications.slug, "policy-app"));
+    expect(rows).toEqual([]);
+  });
+
+  it.each(refused)("refuses %s on update", async (_label, extra, status) => {
+    const developer = await signInAs("policy-update@example.com", "developer");
+    const created = await handle.app.inject({
+      method: "POST",
+      url: "/api/developer/applications",
+      headers: jsonHeaders(developer.cookie),
+      payload: { name: "Policy", slug: "policy-update", isPublic: false },
+    });
+    const id = created.json<{ application: { id: string } }>().application.id;
+    const res = await handle.app.inject({
+      method: "PATCH",
+      url: `/api/developer/applications/${id}`,
+      headers: jsonHeaders(developer.cookie),
+      payload: extra,
+    });
+    expect(res.statusCode).toBe(status);
+  });
+
+  it("accepts https and local http redirect URIs", async () => {
+    const developer = await signInAs("policy-ok@example.com", "developer");
+    const res = await handle.app.inject({
+      method: "POST",
+      url: "/api/developer/applications",
+      headers: jsonHeaders(developer.cookie),
+      payload: {
+        name: "Policy OK",
+        slug: "policy-ok",
+        isPublic: true,
+        redirectUris: [
+          "https://app.example.com/callback",
+          "http://localhost:5173/callback",
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+  });
+
+  it("leaves the administrator surface unrestricted", async () => {
+    const superadmin = await signInAs("policy-root@example.com", "superadmin");
+    const res = await handle.app.inject({
+      method: "POST",
+      url: "/api/admin/applications",
+      headers: jsonHeaders(superadmin.cookie),
+      payload: {
+        name: "Trusted",
+        slug: "trusted-app",
+        isPublic: false,
+        skipConsent: true,
+        allowedScopes: ["openid", "wallet:self:read"],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+  });
+});

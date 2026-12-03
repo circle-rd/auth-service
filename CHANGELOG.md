@@ -41,6 +41,26 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- Machine API for a trusted service that runs developer onboarding, all off by default and
+  never in the default machine scopes: `users:roles:grant` (`POST` / `DELETE
+  /api/internal/users/:userId/roles`, among the roles a superadmin lists as grantable for the
+  application with `PUT /api/admin/applications/:id/grantable-roles`, never `admin` or
+  `superadmin`, `403 PERM_007`), `users:limits:manage` (`GET` / `PUT
+  /api/internal/users/:userId/limits`), `applications:owned:read` (`GET
+  /api/internal/users/:userId/applications`) and `applications:mode:write` (`PUT
+  /api/internal/applications/:applicationId/mode`: demo, production or suspended). Each change
+  is audited in `machine_action_events`. The database baseline is regenerated
+  (`applications.grantable_roles`, `applications.suspended_at`, `user_limits`,
+  `machine_action_events`).
+- `DEVELOPER_MAX_DEMO_APPS` (default unlimited) limits the demo applications a non-admin user
+  may own, checked under a row lock at creation and when an application goes back to demo
+  (`403 APP_008`); a per-user limit overrides it. A suspended application cannot be re-enabled
+  by its owner (`403 APP_009`).
+- `returnTo` on `POST /api/user/billing/checkout` and
+  `POST /api/user/billing/payment-method/checkout` (with the `clientId` of the application),
+  and on the hosted `/billing/subscribe` page: an https address on an origin the application
+  registered, where the payer comes back instead of the profile page. New hosted page
+  `/billing/card` (`card` template) shows the saved card and starts the card validation.
 - Provider settlement. Closed months credit each provider wallet with the
   provider cost at the platform exchange rate and no platform margin. When the
   cashable provider balance exceeds 10 EUR, a payout is prepared that leaves
@@ -79,14 +99,14 @@ All notable changes to auth-service are documented in this file. The format foll
 - Owner-scoped developer API (`/api/developer/applications`): list, read, create, rename,
   update and delete only the applications the caller owns. A developer-created application
   attaches its creator alone; system, billing, protected-resource and demo/production fields
-  stay administrator settings. `DELETE` was extracted into `services/applications/delete.ts`
+  stay administrator settings, as do skipping the consent screen, scopes beyond the safe set
+  the MCP already enforced, back-channel logout and relay model sharing. Its redirect URIs
+  must be https (plain http only for localhost). The MCP applies the same rules. `DELETE` was extracted into `services/applications/delete.ts`
   so the admin and developer surfaces share one implementation.
 - Card verification on the user profile (`cardVerified`, `cardVerifiedAt`,
-  `cardVerificationMethod`) and the signed onboarding callback
-  `POST /api/internal/landing/users/:id/verifications`. A verified card grants `developer`
-  while preserving existing roles; the route is HMAC-authenticated with a timestamp and
-  fails closed when `LANDING_INTERNAL_SECRET` is unset. No Stripe key or billing logic is
-  added to auth-service.
+  `cardVerificationMethod`). A successful setup-mode card validation sets the flag and nothing
+  else: roles and access stay the decision of the applications. The flag is exposed as the
+  `card_verified` claim of the `profile` scope.
 - Optional MCP server (`MCP_ENABLED`, default `false`): stateless Streamable HTTP at
   `/mcp`, OAuth-protected with a JWT carrying `mcp:invoke` and `applications:write`
   for the MCP resource, and restricted to `developer`, `admin` or `superadmin` roles.

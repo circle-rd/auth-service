@@ -16,6 +16,7 @@ import {
   replaceClientResource,
 } from "../../services/oauth-resources.js";
 import { assertReachableBackchannelLogoutUri } from "../../services/backchannel-logout-uri.js";
+import { assertDeveloperAppSettings } from "../../services/applications/developer-policy.js";
 import {
   assertReachableResourceWebhookUrl,
   encryptResourceWebhookSecret,
@@ -111,6 +112,7 @@ export async function applicationUpdateRoutes(
           "Protected resources and webhooks are administrator settings",
         );
       }
+      assertDeveloperAppSettings(parsed.data);
     }
     if (parsed.data.isSystem !== undefined) await assertMaySetSystemFlag(req);
     if (parsed.data.backchannelLogoutUri) {
@@ -137,11 +139,19 @@ export async function applicationUpdateRoutes(
         resourceSharingEnabled: applications.resourceSharingEnabled,
         teamsEnabled: applications.teamsEnabled,
         autoShareRelayModels: applications.autoShareRelayModels,
+        suspendedAt: applications.suspendedAt,
       })
       .from(applications)
       .where(eq(applications.id, req.params.id))
       .limit(1);
     if (!before) throw ERR.APP_002();
+    if (
+      opts.ownerScoped &&
+      before.suspendedAt &&
+      parsed.data.isActive === true
+    ) {
+      throw ERR.APP_009();
+    }
 
     if (
       (parsed.data.autoShareRelayModels ?? before.autoShareRelayModels) &&
@@ -210,6 +220,9 @@ export async function applicationUpdateRoutes(
         ...applicationData,
         ...webhookUpdate,
         ...scopesUpdate,
+        ...(parsed.data.isActive === true && !opts.ownerScoped
+          ? { suspendedAt: null }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(applications.id, req.params.id))

@@ -20,6 +20,7 @@ import {
   createApplication,
   type CreateApplicationData,
 } from "../../services/applications/create.js";
+import { assertDeveloperAppSettings } from "../../services/applications/developer-policy.js";
 
 export interface ApplicationCreateOptions {
   /** Developer surface: only the creator is attached, and privileged fields are refused. */
@@ -122,6 +123,7 @@ export async function applicationCreateRoutes(
       if (data.resourceWebhookUrl) {
         throw ERR.AUTH_011("Resource webhooks are an administrator setting");
       }
+      assertDeveloperAppSettings(data);
     }
     // The creator is resolved from its session, never from the request body.
     const creatorSession = await getRequestSession(req);

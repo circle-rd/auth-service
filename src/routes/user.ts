@@ -21,6 +21,7 @@ import { ADMIN_ROOM, publishEvent, userRoom } from "../services/event-bus.js";
 import { isStripeConfigured } from "../services/stripe.js";
 import { setUserSubscription } from "../services/subscriptions.js";
 import { listInvoices } from "../services/billing/invoices.js";
+import { resolveReturnTo } from "../services/billing/return-to.js";
 import { getApplicationUsage } from "../services/billing/app-views.js";
 import { syncBillingCustomerBestEffort } from "../services/billing/customers.js";
 import { profileFieldsSchema, profileUpdateSet } from "./profile-fields.js";
@@ -249,6 +250,7 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
   const checkoutBodySchema = z.object({
     applicationId: z.string().uuid(),
     planId: z.string().uuid(),
+    returnTo: z.string().min(1).max(2048).optional(),
   });
 
   // POST /api/user/billing/checkout — open a Stripe Checkout in subscription
@@ -272,8 +274,20 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
       )
       .limit(1);
     if (!access) throw ERR.APP_005();
+    const { returnTo, ...target } = parsed.data;
     await reply.send(
-      await createSubscriptionCheckout({ userId, ...parsed.data }),
+      await createSubscriptionCheckout({
+        userId,
+        ...target,
+        ...(returnTo !== undefined
+          ? {
+              returnTo: await resolveReturnTo(
+                { id: target.applicationId },
+                returnTo,
+              ),
+            }
+          : {}),
+      }),
     );
   });
 

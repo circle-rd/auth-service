@@ -146,7 +146,7 @@
         <% if (plan.description) { %><p class="plan-desc"><%= plan.description %></p><% } %>
         <% if (plan.priceLabel) { %><p class="plan-price"><%= plan.priceLabel %></p><% } %>
         <% if (!plan.isCurrent && plan.checkoutAvailable) { %>
-        <button class="btn" type="button" data-plan="<%= plan.id %>" data-app="<%= it.APPLICATION_ID %>">Subscribe</button>
+        <button class="btn" type="button" data-plan="<%= plan.id %>" data-app="<%= it.APPLICATION_ID %>" data-return-to="<%= it.RETURN_TO %>">Subscribe</button>
         <% } %>
       </div>
       <% }) %>
@@ -180,7 +180,10 @@
       }
       document.querySelectorAll("button[data-plan]").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          go("/api/user/billing/checkout", { applicationId: btn.getAttribute("data-app"), planId: btn.getAttribute("data-plan") });
+          var body = { applicationId: btn.getAttribute("data-app"), planId: btn.getAttribute("data-plan") };
+          var returnTo = btn.getAttribute("data-return-to");
+          if (returnTo) body.returnTo = returnTo;
+          go("/api/user/billing/checkout", body);
         });
       });
       var portal = document.querySelector("button[data-portal]");

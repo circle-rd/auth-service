@@ -3,9 +3,12 @@ import {
   canAdminTargetUser,
   canManageRole,
   DASHBOARD_ROLES,
+  GRANTABLE_ROLES,
   hasAnyRole,
   roleRank,
   rolesOf,
+  withRole,
+  withoutRole,
 } from "./roles.js";
 
 describe("role lists", () => {
@@ -51,5 +54,31 @@ describe("role lists", () => {
     expect(hasAnyRole("admin", DASHBOARD_ROLES.business)).toBe(true);
     expect(hasAnyRole("developer", DASHBOARD_ROLES.security)).toBe(false);
     expect(hasAnyRole("user", DASHBOARD_ROLES.security)).toBe(false);
+  });
+});
+
+describe("role merge", () => {
+  it("never lists an administration role as grantable", () => {
+    expect(GRANTABLE_ROLES).toEqual(["developer"]);
+  });
+
+  it("adds a role and drops the plain user entry", () => {
+    expect(withRole("user", "developer")).toBe("developer");
+    expect(withRole(null, "developer")).toBe("developer");
+    expect(withRole("auditor", "developer")).toBe("auditor,developer");
+  });
+
+  it("leaves a user who already ranks at or above the role unchanged", () => {
+    expect(withRole("developer", "developer")).toBe("developer");
+    expect(withRole("admin", "developer")).toBe("admin");
+    expect(withRole("superadmin,developer", "developer")).toBe(
+      "superadmin,developer",
+    );
+  });
+
+  it("removes a role and falls back to a plain user", () => {
+    expect(withoutRole("developer", "developer")).toBe("user");
+    expect(withoutRole("admin,developer", "developer")).toBe("admin");
+    expect(withoutRole("user", "developer")).toBe("user");
   });
 });

@@ -6,6 +6,10 @@ import { logger } from "../logger.js";
 import { createApplication } from "../services/applications/create.js";
 import { deleteApplication } from "../services/applications/delete.js";
 import {
+  DEVELOPER_APP_SCOPES,
+  assertDeveloperRedirectUris,
+} from "../services/applications/developer-policy.js";
+import {
   assertCanManageApplication,
   findApplicationByClientId,
   isPlatformAdminActor,
@@ -23,17 +27,6 @@ import {
   buildIntegration,
   type McpLanguage,
 } from "./integration.js";
-
-const SAFE_APP_SCOPES = new Set([
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "roles",
-  "permissions",
-  "features",
-  "org",
-]);
 
 const createInput = {
   name: z.string().min(1).max(100).describe("Human-readable application name"),
@@ -207,9 +200,12 @@ export function createMcpServer(actor: McpActorLike): McpServer {
             "Provide domain or redirectUris to register a callback",
           );
         }
+        if (!isPlatformAdminActor(applicationActor)) {
+          assertDeveloperRedirectUris(redirectUris, "redirectUris");
+        }
         const requested = args.scopes ?? [];
         const refused = requested.filter(
-          (scope) => !SAFE_APP_SCOPES.has(scope),
+          (scope) => !DEVELOPER_APP_SCOPES.has(scope),
         );
         if (refused.length > 0) {
           throw new ApiError(
@@ -362,6 +358,9 @@ export function createMcpServer(actor: McpActorLike): McpServer {
       runTool(async () => {
         const app = await findApplicationByClientId(args.clientId);
         await assertCanManageApplication(applicationActor, app);
+        if (!isPlatformAdminActor(applicationActor)) {
+          assertDeveloperRedirectUris(args.redirectUris, "redirectUris");
+        }
         const updated = await updateApplicationRedirectUris(
           app,
           args.redirectUris,

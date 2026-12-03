@@ -11,6 +11,7 @@ import { isStripeConfigured } from "../stripe.js";
 import { getApplicationUsage } from "./app-views.js";
 import { httpsOnly } from "./urls.js";
 import { listApplicationInvoices } from "./invoices.js";
+import { getSavedCard } from "./payment-methods.js";
 
 /**
  * Data behind the delegated billing pages (subscribe, invoices, billing-usage).
@@ -113,6 +114,7 @@ export async function subscribePageData(input: {
   userId: string;
   app: DelegatedApp;
   locale: string;
+  returnTo: string;
 }): Promise<Record<string, unknown>> {
   const plans = await db
     .select({
@@ -183,6 +185,23 @@ export async function subscribePageData(input: {
     PLANS: view,
     STRIPE_CONFIGURED: stripeOn,
     BILLING_PORTAL_AVAILABLE: stripeOn,
+    RETURN_TO: input.returnTo,
+  };
+}
+
+/** The saved card and the control that validates a new one, for one application. */
+export async function cardPageData(input: {
+  userId: string;
+  app: DelegatedApp;
+  returnTo: string;
+}): Promise<Record<string, unknown>> {
+  const card = await getSavedCard("user", input.userId);
+  return {
+    APP_SLUG: input.app.slug,
+    APPLICATION_NAME: input.app.name,
+    CARD_AVAILABLE: isStripeConfigured(),
+    CARD: card,
+    RETURN_TO: input.returnTo,
   };
 }
 

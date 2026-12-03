@@ -21,6 +21,10 @@ export const MACHINE_SCOPES = [
   "ssh:target:read",
   "ssh:resource:read",
   "device:session:validate",
+  "users:roles:grant",
+  "users:limits:manage",
+  "applications:mode:write",
+  "applications:owned:read",
   ...EXTERNAL_MACHINE_SCOPES,
 ] as const;
 export type MachineScope = (typeof MACHINE_SCOPES)[number];

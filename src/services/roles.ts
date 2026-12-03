@@ -87,3 +87,33 @@ export function canAdminTargetUser(
     hasAnyRole(callerRole, ["superadmin"]) || roleRank(targetRole) > ADMIN_RANK
   );
 }
+
+/**
+ * Roles a machine client may be allowed to grant. Never an administration
+ * role: the ceiling holds whatever an application is configured with.
+ */
+export const GRANTABLE_ROLES: readonly string[] = ["developer"];
+
+/**
+ * The role list with `added` on top. Roles are only ever added, never lowered:
+ * a user who already ranks at or above `added` (an administrator for
+ * `developer`) is left as is. A plain `user` entry is dropped once a role is
+ * held.
+ */
+export function withRole(current: string | null | undefined, added: string) {
+  const roles = rolesOf(current).filter((entry) => entry !== "user");
+  const addedRank = ROLE_RANKS.get(added) ?? USER_RANK;
+  if (roles.length > 0 && roleRank(current) <= addedRank) {
+    return roles.join(",");
+  }
+  return [...roles, added].join(",");
+}
+
+/** The role list without `removed`; a user left with none is a plain `user`. */
+export function withoutRole(
+  current: string | null | undefined,
+  removed: string,
+): string {
+  const roles = rolesOf(current).filter((entry) => entry !== removed);
+  return roles.length > 0 ? roles.join(",") : "user";
+}

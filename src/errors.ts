@@ -66,6 +66,10 @@ export const ERR = {
     new ApiError(403, "APP_006", msg),
   APP_007: (msg = "System applications cannot be deleted") =>
     new ApiError(403, "APP_007", msg),
+  APP_008: (msg = "Demo application limit reached", details?: unknown) =>
+    new ApiError(403, "APP_008", msg, details),
+  APP_009: (msg = "This application is suspended by the platform") =>
+    new ApiError(403, "APP_009", msg),
 
   // ── PERM ──────────────────────────────────────────────────────────────────
   PERM_001: (msg = "Invalid permission format") =>
@@ -79,6 +83,8 @@ export const ERR = {
     new ApiError(409, "PERM_005", msg),
   PERM_006: (msg = "Cannot delete a role that is assigned to users") =>
     new ApiError(400, "PERM_006", msg),
+  PERM_007: (msg = "This application may not grant that role") =>
+    new ApiError(403, "PERM_007", msg),
 
   // ── SUB ───────────────────────────────────────────────────────────────────
   SUB_001: (msg = "Subscription plan not found") =>

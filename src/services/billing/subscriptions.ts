@@ -21,6 +21,7 @@ import {
   syncBillingCustomer,
 } from "./customers.js";
 import { isHttpsUrl } from "./urls.js";
+import { withQueryParam } from "./return-to.js";
 
 /**
  * Keeps the Stripe subscription of a (user, application) pair in line with the
@@ -321,6 +322,8 @@ export async function createSubscriptionCheckout(input: {
   userId: string;
   applicationId: string;
   planId: string;
+  /** A validated address the payer returns to; the profile page by default. */
+  returnTo?: string;
 }): Promise<{ url: string }> {
   if (!stripe) throw ERR.BIL_001();
   const [plan] = await db
@@ -362,7 +365,7 @@ export async function createSubscriptionCheckout(input: {
     applicationId: input.applicationId,
     planId: input.planId,
   };
-  const returnUrl = `${config.betterAuth.url}/profile`;
+  const returnUrl = input.returnTo ?? `${config.betterAuth.url}/profile`;
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
@@ -374,8 +377,8 @@ export async function createSubscriptionCheckout(input: {
         ...(description ? { description } : {}),
       },
       metadata,
-      success_url: `${returnUrl}?subscription=success`,
-      cancel_url: `${returnUrl}?subscription=cancelled`,
+      success_url: withQueryParam(returnUrl, "subscription", "success"),
+      cancel_url: withQueryParam(returnUrl, "subscription", "cancelled"),
     },
     {
       // A double click must not open two subscriptions. The key is scoped to a

@@ -31,6 +31,7 @@ export interface CreateApplicationBody {
   description?: string
   isActive?: boolean
   isPublic?: boolean
+  isInternal?: boolean
   skipConsent?: boolean
   isMfaRequired?: boolean
   allowRegister?: boolean
@@ -96,6 +97,7 @@ export async function createApplication(body: CreateApplicationBody): Promise<Ap
       redirectUris: body.redirectUris ?? [],
       isPublic: body.isPublic ?? false,
       isSystem: false,
+      isInternal: body.isInternal ?? false,
       demoMode: true,
       url: body.url ?? null,
       allowedResources: body.allowedResources ?? [],

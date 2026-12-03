@@ -288,6 +288,7 @@ async function submit() {
       url: form.value.url || undefined,
       icon: form.value.icon || undefined,
       isActive: form.value.isActive,
+      isInternal: form.value.isInternal,
       skipConsent: form.value.skipConsent,
       isMfaRequired: form.value.isMfaRequired,
       allowRegister: form.value.allowRegister,

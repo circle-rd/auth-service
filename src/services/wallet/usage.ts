@@ -13,6 +13,8 @@ export interface RecordUsageInput {
   idempotencyKey: string;
   /** Slug of the application that made the call (the token `azp`). */
   applicationSlug?: string;
+  /** Personal gateway key id when the call did not come from an app session. */
+  gatewayKeyId?: string;
   metadata?: WalletMetadata;
 }
 
@@ -26,14 +28,20 @@ export async function recordUsage(
   input: RecordUsageInput,
 ): Promise<WalletOperationResult> {
   let applicationId: string | undefined;
+  let isInternal = false;
   if (input.applicationSlug) {
     const [app] = await db
-      .select({ id: applications.id })
+      .select({ id: applications.id, isInternal: applications.isInternal })
       .from(applications)
       .where(eq(applications.slug, input.applicationSlug))
       .limit(1);
     applicationId = app?.id;
+    isInternal = app?.isInternal ?? false;
   }
+  // A personal key is direct traffic even though it is bound to an application
+  // for entitlements. Unknown applications are treated as external.
+  const origin =
+    input.gatewayKeyId !== undefined || !isInternal ? "direct" : "application";
 
   const result = await debitWallet({
     accountId: input.accountId,
@@ -43,9 +51,11 @@ export async function recordUsage(
     applicationId,
     metadata: {
       ...input.metadata,
+      origin,
       ...(input.applicationSlug
         ? { applicationSlug: input.applicationSlug }
         : {}),
+      ...(input.gatewayKeyId ? { gatewayKeyId: input.gatewayKeyId } : {}),
     },
   });
   if (

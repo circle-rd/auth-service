@@ -555,6 +555,8 @@ export default {
     billingDelegatedHint: 'Auth Service serves the subscribe, invoices and usage pages for this application, so its users manage their plan without the application building its own screens.',
     isActiveHint: 'An inactive application cannot sign users in or obtain tokens.',
     isPublicHint: 'For browser and mobile apps that cannot keep a secret: they sign in with PKCE only. A confidential client gets a secret, shown once. Fixed once created.',
+    isInternal: 'Internal application',
+    isInternalHint: 'Gateway usage from this application is grouped under its name in reports. Leave off for IDEs and third-party clients so their calls appear as direct calls.',
     allowRegisterHint: 'Let new users create their account from this application\u2019s sign-in page. When off, only existing accounts can sign in.',
     isMfaRequiredHint: 'Users must have two-factor authentication set up before they can sign in to this application.',
     skipConsentHint: 'Do not ask users to approve the requested access. Meant for first-party applications you trust.',

@@ -89,6 +89,7 @@ async function ensureRelayClient(
       slug: RELAY_CLIENT_SLUG,
       description: "Reverse relay machine client: announces model changes",
       isSystem: true,
+      isInternal: true,
     });
     if (!created.clientSecret) {
       throw new Error("Relay client was created without a secret");
@@ -169,6 +170,7 @@ async function ensureWalletClient(
       slug: WALLET_CLIENT_SLUG,
       description: "LLM gateway machine client for the wallet API",
       isSystem: true,
+      isInternal: true,
     });
     if (!created.clientSecret) {
       throw new Error("Wallet client was created without a secret");
@@ -266,6 +268,7 @@ async function ensureUiSso(
       description: "Sign-in to the LiteLLM admin interface",
       isPublic: false,
       isSystem: true,
+      isInternal: true,
       allowRegister: false,
       skipConsent: true,
       allowedScopes: UI_SCOPES,
@@ -395,6 +398,7 @@ async function main(): Promise<void> {
         description: "LLM and MCP gateway (protected resource)",
         url: env.LITELLM_PUBLIC_URL,
         isSystem: true,
+        isInternal: true,
       });
       out(
         `✓ Registered the "${GATEWAY_SLUG}" application (${env.LITELLM_PUBLIC_URL})`,

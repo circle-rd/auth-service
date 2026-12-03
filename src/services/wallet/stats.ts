@@ -22,6 +22,7 @@ import type {
   WalletListFilter,
   WalletListItem,
   WalletModelEntry,
+  WalletOriginEntry,
   WalletSessionUsage,
   WalletSpendDay,
   WalletTopConsumer,
@@ -131,6 +132,25 @@ async function byApplication(
   return rows;
 }
 
+async function byOrigin(
+  days: number,
+  accountId?: string,
+): Promise<WalletOriginEntry[]> {
+  return (await db.execute(
+    sql`SELECT COALESCE(t.metadata->>'origin', 'application') AS origin,
+               t.application_id AS "applicationId",
+               COALESCE(a.name, t.metadata->>'applicationSlug') AS name,
+               COALESCE(a.slug, t.metadata->>'applicationSlug') AS slug,
+               (-SUM(t.amount))::text AS amount,
+               COUNT(*)::int AS count
+        FROM wallet_transactions t
+        LEFT JOIN applications a ON a.id = t.application_id
+        WHERE ${ledgerFilter("usage", startOfWindow(days), accountId)}
+        GROUP BY origin, t.application_id, a.name, a.slug, t.metadata->>'applicationSlug'
+        ORDER BY SUM(t.amount) ASC`,
+  )) as unknown as WalletOriginEntry[];
+}
+
 async function byKind(
   days: number,
   accountId?: string,
@@ -222,6 +242,26 @@ async function dailyByApplication(
   )) as unknown as (WalletBreakdownEntry & { day: string })[];
 }
 
+async function dailyByOrigin(
+  days: number,
+  accountId?: string,
+): Promise<(WalletOriginEntry & { day: string })[]> {
+  return (await db.execute(
+    sql`SELECT to_char(date_trunc('day', t.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
+               COALESCE(t.metadata->>'origin', 'application') AS origin,
+               t.application_id AS "applicationId",
+               COALESCE(a.name, t.metadata->>'applicationSlug') AS name,
+               COALESCE(a.slug, t.metadata->>'applicationSlug') AS slug,
+               (-SUM(t.amount))::text AS amount,
+               COUNT(*)::int AS count
+        FROM wallet_transactions t
+        LEFT JOIN applications a ON a.id = t.application_id
+        WHERE ${ledgerFilter("usage", startOfWindow(days), accountId)}
+        GROUP BY day, origin, t.application_id, a.name, a.slug, t.metadata->>'applicationSlug'
+        ORDER BY day, SUM(t.amount) ASC`,
+  )) as unknown as (WalletOriginEntry & { day: string })[];
+}
+
 async function dailyByModel(
   days: number,
   accountId?: string,
@@ -246,14 +286,19 @@ async function daily(
   days: number,
   accountId?: string,
 ): Promise<WalletSpendDay[]> {
-  const [appRows, modelRows] = await Promise.all([
+  const [appRows, originRows, modelRows] = await Promise.all([
     dailyByApplication(days, accountId),
+    dailyByOrigin(days, accountId),
     dailyByModel(days, accountId),
   ]);
   const appsByDay = groupBy(appRows, (r) => r.day);
+  const originsByDay = groupBy(originRows, (r) => r.day);
   const modelsByDay = groupBy(modelRows, (r) => r.day);
   return dayKeys(days).map((date) => {
     const apps = (appsByDay.get(date) ?? []).map(
+      ({ day: _day, ...entry }) => entry,
+    );
+    const origins = (originsByDay.get(date) ?? []).map(
       ({ day: _day, ...entry }) => entry,
     );
     const models = (modelsByDay.get(date) ?? []).map(
@@ -264,6 +309,7 @@ async function daily(
       amount: apps.reduce((sum, a) => sum + BigInt(a.amount), 0n).toString(),
       count: apps.reduce((sum, a) => sum + a.count, 0),
       byApplication: apps,
+      byOrigin: origins,
       byModel: models,
     };
   });
@@ -274,10 +320,11 @@ export async function getUserSpendStats(
   accountId: string,
   days: number,
 ): Promise<UserSpendStats> {
-  const [series, applications, kinds, notBilled, models, dayRows] =
+  const [series, applications, origins, kinds, notBilled, models, dayRows] =
     await Promise.all([
       dailySeries("usage", days, accountId),
       byApplication(days, accountId),
+      byOrigin(days, accountId),
       byKind(days, accountId),
       notBilledTotal(days, accountId),
       byModel(days, accountId),
@@ -291,6 +338,7 @@ export async function getUserSpendStats(
     calls: count,
     series,
     byApplication: applications,
+    byOrigin: origins,
     byKind: kinds,
     byModel: models,
     daily: dayRows,

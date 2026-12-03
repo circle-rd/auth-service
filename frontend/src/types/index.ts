@@ -130,6 +130,8 @@ export interface Application {
   isPublic: boolean
   /** Infrastructure application (provisioned by scripts): hidden by default, not deletable. */
   isSystem: boolean
+  /** First-party application: its gateway usage is grouped under the app in reports. */
+  isInternal: boolean
   url: string | null
   /** Protected resources (other applications' URLs) this app may request tokens for. */
   allowedResources: string[]

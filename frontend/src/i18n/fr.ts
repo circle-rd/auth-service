@@ -555,6 +555,8 @@ export default {
     billingDelegatedHint: 'Auth Service sert les pages d\u2019abonnement, de factures et de consommation de cette application : ses utilisateurs g\u00e8rent leur plan sans que l\u2019application d\u00e9veloppe ses propres \u00e9crans.',
     isActiveHint: 'Une application inactive ne peut ni connecter d\u2019utilisateurs ni obtenir de tokens.',
     isPublicHint: 'Pour les applications web et mobiles qui ne peuvent pas garder de secret : elles se connectent avec PKCE seul. Un client confidentiel reçoit un secret, affiché une seule fois. Non modifiable après la création.',
+    isInternal: 'Application interne',
+    isInternalHint: 'L’usage de la passerelle depuis cette application est regroupé sous son nom dans les rapports. Laissez désactivé pour les IDE et clients tiers afin que leurs appels apparaissent comme appels directs.',
     allowRegisterHint: 'Permet aux nouveaux utilisateurs de créer leur compte depuis la page de connexion de cette application. Désactivé, seuls les comptes existants peuvent se connecter.',
     isMfaRequiredHint: 'Les utilisateurs doivent avoir configuré l\u2019authentification à deux facteurs avant de se connecter à cette application.',
     skipConsentHint: 'Ne demande pas aux utilisateurs d\u2019approuver les accès demandés. Pour les applications internes de confiance.',

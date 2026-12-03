@@ -31,6 +31,7 @@ export async function ensureCatalogueApplication(): Promise<void> {
     description: "Owner of the resources declared from the LLM gateway",
     isActive: true,
     isSystem: true,
+    isInternal: true,
     skipConsent: true,
     allowRegister: false,
     isPublic: false,

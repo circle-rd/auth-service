@@ -230,6 +230,7 @@ export function createMcpServer(actor: McpActorLike): McpServer {
             isActive: true,
             isPublic: clientType === "spa",
             isSystem: false,
+            isInternal: false,
             requirePKCE: true,
             skipConsent: false,
             isMfaRequired: false,

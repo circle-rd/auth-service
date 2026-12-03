@@ -282,7 +282,9 @@ class WalletLogger(CustomLogger):
         slo = kwargs.get("standard_logging_object") or {}
         meta = slo.get("metadata") or {}
         user_id = meta.get("user_api_key_user_id")
-        azp = (meta.get("user_api_key_auth_metadata") or {}).get("azp")
+        auth_meta = meta.get("user_api_key_auth_metadata") or {}
+        azp = auth_meta.get("azp")
+        gateway_key_id = auth_meta.get("gatewayKeyId")
         if not user_id or not azp:
             return
 
@@ -307,6 +309,7 @@ class WalletLogger(CustomLogger):
                 # nothing the client sends can make two calls share a key.
                 "idempotencyKey": f"litellm:{item_id}",
                 "applicationSlug": azp,
+                **({"gatewayKeyId": gateway_key_id} if gateway_key_id else {}),
                 "metadata": {**self._usage_metadata(slo, meta), "requestId": call_id},
             },
         }

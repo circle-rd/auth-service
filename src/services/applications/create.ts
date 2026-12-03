@@ -55,6 +55,7 @@ export interface CreateApplicationData {
   isActive: boolean;
   isPublic: boolean;
   isSystem: boolean;
+  isInternal: boolean;
   requirePKCE: boolean;
   tokenEndpointAuthMethod?: "client_secret_basic" | "client_secret_post";
   skipConsent: boolean;
@@ -138,6 +139,7 @@ export async function createApplication(
         isActive: data.isActive,
         isPublic: data.isPublic,
         isSystem: data.isSystem,
+        isInternal: data.isInternal,
         demoMode: true,
         createdBy: opts.creatorId,
         skipConsent: data.skipConsent,

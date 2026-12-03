@@ -38,7 +38,7 @@ beforeEach(() => {
 
 describe("recordUsage", () => {
   it("debits usage and links the application it resolved from the slug", async () => {
-    state.app = [{ id: "app-1" }];
+    state.app = [{ id: "app-1", isInternal: true }];
     await recordUsage({
       accountId: "acc",
       amount: 7n,
@@ -52,7 +52,11 @@ describe("recordUsage", () => {
       amount: 7n,
       idempotencyKey: "k",
       applicationId: "app-1",
-      metadata: { model: "m", applicationSlug: "my-app" },
+      metadata: {
+        model: "m",
+        origin: "application",
+        applicationSlug: "my-app",
+      },
     });
   });
 
@@ -66,7 +70,7 @@ describe("recordUsage", () => {
     expect(mockDebit).toHaveBeenCalledWith(
       expect.objectContaining({
         applicationId: undefined,
-        metadata: { applicationSlug: "gone" },
+        metadata: { origin: "direct", applicationSlug: "gone" },
       }),
     );
   });
@@ -75,7 +79,10 @@ describe("recordUsage", () => {
     await recordUsage({ accountId: "acc", amount: 7n, idempotencyKey: "k" });
     expect(state.lookups).toBe(0);
     expect(mockDebit).toHaveBeenCalledWith(
-      expect.objectContaining({ applicationId: undefined, metadata: {} }),
+      expect.objectContaining({
+        applicationId: undefined,
+        metadata: { origin: "direct" },
+      }),
     );
   });
 
@@ -88,7 +95,9 @@ describe("recordUsage", () => {
       metadata: { applicationSlug: "spoofed" },
     });
     expect(mockDebit).toHaveBeenCalledWith(
-      expect.objectContaining({ metadata: { applicationSlug: "real" } }),
+      expect.objectContaining({
+        metadata: { origin: "direct", applicationSlug: "real" },
+      }),
     );
   });
 
@@ -104,6 +113,41 @@ describe("recordUsage", () => {
   it("does not ask while the balance is above the threshold", async () => {
     await recordUsage({ accountId: "acc", amount: 1n, idempotencyKey: "k" });
     expect(mockTrigger).not.toHaveBeenCalled();
+  });
+
+  it("marks a personal-key call as direct even when its application is internal", async () => {
+    state.app = [{ id: "app-1", isInternal: true }];
+    await recordUsage({
+      accountId: "acc",
+      amount: 7n,
+      idempotencyKey: "k",
+      applicationSlug: "my-app",
+      gatewayKeyId: "key-1",
+    });
+    expect(mockDebit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: {
+          origin: "direct",
+          applicationSlug: "my-app",
+          gatewayKeyId: "key-1",
+        },
+      }),
+    );
+  });
+
+  it("marks an external application as direct", async () => {
+    state.app = [{ id: "app-1", isInternal: false }];
+    await recordUsage({
+      accountId: "acc",
+      amount: 7n,
+      idempotencyKey: "k",
+      applicationSlug: "ide",
+    });
+    expect(mockDebit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { origin: "direct", applicationSlug: "ide" },
+      }),
+    );
   });
 
   it("does not ask again for a replayed debit", async () => {

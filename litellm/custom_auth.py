@@ -198,7 +198,20 @@ def _identity_from(
     entitlements: Entitlements,
     api_key: str,
     preferred_username: str = "",
+    gateway_key_id: str = "",
 ) -> UserAPIKeyAuth:
+    metadata = {
+        "azp": client_id,
+        "preferredUsername": preferred_username,
+        ENTITLEMENTS_METADATA_KEY: {
+            "models": list(entitlements.models),
+            "agents": list(entitlements.agents),
+            "mcpServers": list(entitlements.mcp_servers),
+        },
+        USAGE_METADATA_KEY: _usage_context(entitlements),
+    }
+    if gateway_key_id:
+        metadata["gatewayKeyId"] = gateway_key_id
     return UserAPIKeyAuth(
         api_key=api_key,
         user_id=subject_id,
@@ -206,16 +219,7 @@ def _identity_from(
         models=list(entitlements.models) or [NO_MODEL_SENTINEL],
         aliases=dict(entitlements.routing),
         object_permission=_permission(entitlements),
-        metadata={
-            "azp": client_id,
-            "preferredUsername": preferred_username,
-            ENTITLEMENTS_METADATA_KEY: {
-                "models": list(entitlements.models),
-                "agents": list(entitlements.agents),
-                "mcpServers": list(entitlements.mcp_servers),
-            },
-            USAGE_METADATA_KEY: _usage_context(entitlements),
-        },
+        metadata=metadata,
     )
 
 
@@ -274,6 +278,7 @@ async def user_api_key_auth(
             entitlements.client_id,
             entitlements,
             f"cgk:{entitlements.key_id}",
+            gateway_key_id=entitlements.key_id,
         )
 
     try:

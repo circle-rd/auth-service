@@ -49,6 +49,7 @@ const updateAppSchema = createAppSchema
   .extend({
     isActive: z.boolean().optional(),
     isSystem: z.boolean().optional(),
+    isInternal: z.boolean().optional(),
     // Demo to production switch: administrators only (this route is admin-gated).
     demoMode: z.boolean().optional(),
     requirePKCE: z.boolean().optional(),
@@ -92,9 +93,12 @@ export async function applicationUpdateRoutes(
     if (opts.ownerScoped) {
       if (
         parsed.data.isSystem !== undefined ||
+        parsed.data.isInternal !== undefined ||
         parsed.data.demoMode !== undefined
       ) {
-        throw ERR.AUTH_011("System and demo flags are administrator settings");
+        throw ERR.AUTH_011(
+          "System, internal and demo flags are administrator settings",
+        );
       }
       if (parsed.data.billingMode !== undefined) {
         throw ERR.AUTH_011("Application billing is an administrator setting");

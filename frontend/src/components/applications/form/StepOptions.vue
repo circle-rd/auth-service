@@ -56,6 +56,12 @@ const { t } = useI18n();
           :description="t('applications.isPublicHint')"
           :disabled="isEdit"
         />
+        <BaseToggle
+          v-model="form.isInternal"
+          class="p-3.5"
+          :label="t('applications.isInternal')"
+          :description="t('applications.isInternalHint')"
+        />
       </div>
     </section>
 

@@ -76,6 +76,15 @@ export interface WalletKindEntry {
   count: number
 }
 
+export interface WalletOriginEntry {
+  origin: 'application' | 'direct'
+  applicationId: string | null
+  name: string | null
+  slug: string | null
+  amount: string
+  count: number
+}
+
 export interface WalletModelEntry {
   /** Model name; `mcp` for tool calls, `other` when the gateway did not report one. */
   model: string
@@ -92,6 +101,7 @@ export interface WalletSpendDay {
   amount: string
   count: number
   byApplication: WalletBreakdownEntry[]
+  byOrigin?: WalletOriginEntry[]
   byModel: WalletModelEntry[]
 }
 
@@ -103,6 +113,7 @@ export interface UserSpendStats {
   calls: number
   series: WalletDailyPoint[]
   byApplication: WalletBreakdownEntry[]
+  byOrigin?: WalletOriginEntry[]
   byKind: WalletKindEntry[]
   byModel: WalletModelEntry[]
   /** Per-day breakdown, the granularity the wallet views show by default. */

@@ -59,6 +59,10 @@ export const applications = pgTable(
     // sign-in) provisioned by scripts: hidden from the admin list by default and
     // not deletable.
     isSystem: boolean("is_system").notNull().default(false),
+    // First-party applications count their gateway traffic as application usage.
+    // External IDEs and third-party clients are not internal: their usage is
+    // reported as direct calls. Existing rows are migrated to true manually.
+    isInternal: boolean("is_internal").notNull().default(false),
     // Demo applications are flagged as such on their sign-in pages and e-mails.
     // Every application starts in demo; only an administrator switches it to
     // production.

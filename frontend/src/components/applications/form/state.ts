@@ -24,6 +24,7 @@ export interface ApplicationFormState {
   icon: string;
   isActive: boolean;
   isPublic: boolean;
+  isInternal: boolean;
   skipConsent: boolean;
   isMfaRequired: boolean;
   allowRegister: boolean;
@@ -61,6 +62,7 @@ export function emptyApplicationForm(
     icon: '',
     isActive: true,
     isPublic: false,
+    isInternal: false,
     skipConsent: false,
     isMfaRequired: false,
     allowRegister: true,
@@ -91,6 +93,7 @@ export function formFromApplication(a: Application): ApplicationFormState {
     icon: a.icon ?? '',
     isActive: a.isActive,
     isPublic: a.isPublic,
+    isInternal: a.isInternal ?? false,
     skipConsent: a.skipConsent,
     isMfaRequired: a.isMfaRequired,
     allowRegister: a.allowRegister,

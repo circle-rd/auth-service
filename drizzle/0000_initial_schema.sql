@@ -52,6 +52,7 @@ CREATE TABLE "applications" (
 	"redirect_uris" text[] DEFAULT '{}' NOT NULL,
 	"is_public" boolean DEFAULT false NOT NULL,
 	"is_system" boolean DEFAULT false NOT NULL,
+	"is_internal" boolean DEFAULT false NOT NULL,
 	"demo_mode" boolean DEFAULT true NOT NULL,
 	"created_by" text,
 	"url" text,

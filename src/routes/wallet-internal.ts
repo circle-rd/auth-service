@@ -34,6 +34,7 @@ const usageBodySchema = z
     costUsd: positiveDecimalSchema.optional(),
     idempotencyKey: idempotencyKeySchema,
     applicationSlug: z.string().min(1).max(64).optional(),
+    gatewayKeyId: z.uuid().optional(),
     metadata: usageMetadataSchema.optional(),
   })
   .refine((b) => (b.amount === undefined) !== (b.costUsd === undefined), {
@@ -99,6 +100,7 @@ export async function walletInternalRoutes(
         amount,
         idempotencyKey: body.idempotencyKey,
         applicationSlug: body.applicationSlug,
+        gatewayKeyId: body.gatewayKeyId,
         metadata: { ...body.metadata, ...pricingMetadata },
       });
       req.log.info(

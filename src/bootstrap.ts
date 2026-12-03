@@ -100,6 +100,7 @@ async function ensureAuthServiceApplication(): Promise<boolean> {
         description: "Protected resource for auth-service user APIs",
         isActive: true,
         isSystem: true,
+        isInternal: true,
         skipConsent: true,
         allowRegister: false,
         allowedScopes: ["wallet:self:read"],
@@ -124,6 +125,7 @@ async function ensureAuthServiceApplication(): Promise<boolean> {
       .update(applications)
       .set({
         isSystem: true,
+        isInternal: true,
         url: config.betterAuth.url,
         updatedAt: new Date(),
       })

@@ -40,6 +40,9 @@ export const createAppSchema = z.object({
   isActive: z.boolean().default(true),
   isPublic: z.boolean().default(false),
   isSystem: z.boolean().default(false),
+  // First-party application: its gateway usage is grouped under the app in reports.
+  // External clients and IDEs leave this off so their usage is direct traffic.
+  isInternal: z.boolean().default(false),
   // Confidential clients may opt out of PKCE for legacy interoperability;
   // public clients always require it (enforced in the route).
   requirePKCE: z.boolean().default(true),
@@ -104,6 +107,11 @@ export async function applicationCreateRoutes(
     if (opts.ownerScoped) {
       if (data.isSystem) {
         throw ERR.AUTH_011("Only superadmins can create system applications");
+      }
+      if (data.isInternal) {
+        throw ERR.AUTH_011(
+          "Internal application classification is an administrator setting",
+        );
       }
       if (data.billingMode !== "none") {
         throw ERR.AUTH_011("Application billing is an administrator setting");

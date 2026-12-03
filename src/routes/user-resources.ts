@@ -52,6 +52,8 @@ import { acceptResourceInvitation } from "../services/resources/invitations.js";
 import {
   getUserActivity,
   getUserActivityBetween,
+  getUserGatewayUsage,
+  getUserGatewayUsageBetween,
 } from "../services/resources/monitoring.js";
 import {
   createResource,
@@ -105,6 +107,20 @@ const activityDaySchema = z
 const activityQuerySchema = z
   .object({
     applicationId: z.string().uuid(),
+    range: z.enum(["7d", "30d"]).optional(),
+    from: activityDaySchema.optional(),
+    to: activityDaySchema.optional(),
+  })
+  .strict()
+  .refine((query) => (query.from === undefined) === (query.to === undefined), {
+    message: "from and to must be provided together",
+  })
+  .refine((query) => query.from === undefined || query.range === undefined, {
+    message: "range and from/to are mutually exclusive",
+  });
+
+const gatewayUsageQuerySchema = z
+  .object({
     range: z.enum(["7d", "30d"]).optional(),
     from: activityDaySchema.optional(),
     to: activityDaySchema.optional(),
@@ -442,6 +458,22 @@ export async function userResourceRoutes(
     }
     await reply.send(
       await getUserActivity(userId, query.applicationId, query.range ?? "7d"),
+    );
+  });
+
+  fastify.get("/gateway-usage", async (req, reply) => {
+    const caller = await requireResourceCaller(req, reply);
+    if (!caller) return;
+    const query = gatewayUsageQuerySchema.parse(req.query);
+    if (query.from !== undefined && query.to !== undefined) {
+      assertActivityWindow(query.from, query.to);
+      await reply.send(
+        await getUserGatewayUsageBetween(caller.userId, query.from, query.to),
+      );
+      return;
+    }
+    await reply.send(
+      await getUserGatewayUsage(caller.userId, query.range ?? "7d"),
     );
   });
 

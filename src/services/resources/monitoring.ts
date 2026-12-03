@@ -6,7 +6,6 @@ import {
   gte,
   lt,
   lte,
-  ne,
   or,
   sql,
   type SQL,
@@ -316,23 +315,17 @@ async function queryUserActivity(
     eq(resourceUsageRecords.applicationId, applicationId),
     eq(resourceUsageRecords.clientId, application.slug),
   );
-  const accessInApplication = or(
-    eq(resourceAccessEvents.applicationId, applicationId),
-    eq(resourceAccessEvents.clientId, application.slug),
-  );
+  // Provider metrics cover every call to the owner's resources: other users,
+  // the owner's own calls, integrated apps, OIDC clients and personal keys.
   const sharedUsageWhere = and(
-    usageInApplication,
     eq(resourceUsageRecords.ownerType, "user"),
     eq(resourceUsageRecords.ownerId, userId),
-    ne(resourceUsageRecords.subjectId, userId),
     gte(resourceUsageRecords.occurredAt, since),
     lte(resourceUsageRecords.occurredAt, until),
   );
   const sharedDeniedWhere = and(
-    accessInApplication,
     eq(resourceAccessEvents.ownerType, "user"),
     eq(resourceAccessEvents.ownerId, userId),
-    ne(resourceAccessEvents.subjectId, userId),
     eq(resourceAccessEvents.decision, "deny"),
     gte(resourceAccessEvents.occurredAt, since),
     lte(resourceAccessEvents.occurredAt, until),
@@ -485,6 +478,285 @@ export async function getUserActivityBetween(
   const until = new Date(anchor);
   until.setUTCHours(23, 59, 59, 999);
   return queryUserActivity(userId, applicationId, {
+    label: "custom",
+    days,
+    since,
+    until,
+    anchor,
+    from,
+    to,
+  });
+}
+
+// ── Consumer gateway usage ──────────────────────────────────────────────────
+// The wallet only sees billable calls. This ledger includes free calls and
+// classifies direct traffic (personal keys or external applications) apart from
+// integrated applications.
+
+export type GatewayUsageOrigin = "application" | "direct";
+
+export interface GatewayUsageTotals {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface GatewayUsageDay extends GatewayUsageTotals {
+  date: string;
+}
+
+export interface GatewayUsageModel extends GatewayUsageTotals {
+  model: string;
+}
+
+export interface GatewayUsageOriginEntry extends GatewayUsageTotals {
+  origin: GatewayUsageOrigin;
+  applicationId: string | null;
+  name: string | null;
+  slug: string | null;
+}
+
+export interface GatewayUsageDayModel extends GatewayUsageModel {
+  date: string;
+}
+
+export interface GatewayUsageDayOrigin extends GatewayUsageOriginEntry {
+  date: string;
+}
+
+export interface GatewayUsageSpendOrigin {
+  origin: GatewayUsageOrigin;
+  applicationId: string | null;
+  name: string | null;
+  slug: string | null;
+  amountMicroEur: string;
+}
+
+export interface GatewayUsageSpendDayOrigin extends GatewayUsageSpendOrigin {
+  date: string;
+}
+
+export interface GatewayUsageSpend {
+  totalMicroEur: string;
+  daily: { date: string; amountMicroEur: string }[];
+  origins: GatewayUsageSpendOrigin[];
+  dailyOrigins: GatewayUsageSpendDayOrigin[];
+}
+
+export interface GatewayUsage {
+  range: StatsRange | "custom";
+  from?: string;
+  to?: string;
+  total: GatewayUsageTotals;
+  spend: GatewayUsageSpend;
+  daily: GatewayUsageDay[];
+  models: GatewayUsageModel[];
+  origins: GatewayUsageOriginEntry[];
+  dailyModels: GatewayUsageDayModel[];
+  dailyOrigins: GatewayUsageDayOrigin[];
+}
+
+interface GatewayUsageWindow {
+  readonly label: StatsRange | "custom";
+  readonly days: number;
+  readonly since: Date;
+  readonly until: Date;
+  readonly anchor: Date;
+  readonly from?: string;
+  readonly to?: string;
+}
+
+const ORIGIN_SQL = sql`CASE
+  WHEN u.gateway_key_id IS NOT NULL OR COALESCE(a.is_internal, false) = false THEN 'direct'
+  ELSE 'application'
+END`;
+
+async function queryGatewayUsage(
+  userId: string,
+  window: GatewayUsageWindow,
+): Promise<GatewayUsage> {
+  const { days, since, until, anchor } = window;
+  const where = sql`u.subject_id = ${userId}
+    AND u.occurred_at >= ${since.toISOString()}::timestamptz
+    AND u.occurred_at <= ${until.toISOString()}::timestamptz`;
+  const day = sql<string>`to_char(date_trunc('day', u.occurred_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD')`;
+  const tokensIn = sql<number>`COALESCE(SUM(u.prompt_tokens), 0)::int`;
+  const tokensOut = sql<number>`COALESCE(SUM(u.completion_tokens), 0)::int`;
+
+  const [
+    dailyRows,
+    modelRows,
+    originRows,
+    dayModelRows,
+    dayOriginRows,
+    spendTotalRows,
+    spendDailyRows,
+    spendOriginRows,
+    spendDayOriginRows,
+  ] = await Promise.all([
+    rows<GatewayUsageDay>(
+      sql`SELECT ${day} AS date, COUNT(*)::int AS calls,
+                 ${tokensIn} AS "tokensIn", ${tokensOut} AS "tokensOut"
+          FROM resource_usage_records u
+          WHERE ${where}
+          GROUP BY date ORDER BY date ASC`,
+    ),
+    rows<GatewayUsageModel>(
+      sql`SELECT u.uri AS model, COUNT(*)::int AS calls,
+                 ${tokensIn} AS "tokensIn", ${tokensOut} AS "tokensOut"
+          FROM resource_usage_records u
+          WHERE ${where}
+          GROUP BY u.uri ORDER BY calls DESC, u.uri ASC`,
+    ),
+    rows<GatewayUsageOriginEntry>(
+      sql`SELECT ${ORIGIN_SQL} AS origin,
+                 a.id AS "applicationId", a.name, a.slug,
+                 COUNT(*)::int AS calls,
+                 ${tokensIn} AS "tokensIn", ${tokensOut} AS "tokensOut"
+          FROM resource_usage_records u
+          LEFT JOIN applications a ON a.slug = u.client_id
+          WHERE ${where}
+          GROUP BY origin, a.id, a.name, a.slug
+          ORDER BY calls DESC`,
+    ),
+    rows<GatewayUsageDayModel>(
+      sql`SELECT ${day} AS date, u.uri AS model, COUNT(*)::int AS calls,
+                 ${tokensIn} AS "tokensIn", ${tokensOut} AS "tokensOut"
+          FROM resource_usage_records u
+          WHERE ${where}
+          GROUP BY date, u.uri ORDER BY date ASC, calls DESC`,
+    ),
+    rows<GatewayUsageDayOrigin>(
+      sql`SELECT ${day} AS date, ${ORIGIN_SQL} AS origin,
+                 a.id AS "applicationId", a.name, a.slug,
+                 COUNT(*)::int AS calls,
+                 ${tokensIn} AS "tokensIn", ${tokensOut} AS "tokensOut"
+          FROM resource_usage_records u
+          LEFT JOIN applications a ON a.slug = u.client_id
+          WHERE ${where}
+          GROUP BY date, origin, a.id, a.name, a.slug
+          ORDER BY date ASC, calls DESC`,
+    ),
+    rows<{ total: string }>(
+      sql`SELECT COALESCE(-SUM(t.amount), 0)::text AS total
+          FROM wallet_transactions t
+          JOIN wallet_accounts w ON w.id = t.account_id
+          WHERE w.owner_type = 'user' AND w.owner_id = ${userId}
+            AND t.type = 'usage'
+            AND t.created_at >= ${since.toISOString()}::timestamptz
+            AND t.created_at <= ${until.toISOString()}::timestamptz`,
+    ),
+    rows<{ date: string; amountMicroEur: string }>(
+      sql`SELECT to_char(date_trunc('day', t.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS date,
+                 COALESCE(-SUM(t.amount), 0)::text AS "amountMicroEur"
+          FROM wallet_transactions t
+          JOIN wallet_accounts w ON w.id = t.account_id
+          WHERE w.owner_type = 'user' AND w.owner_id = ${userId}
+            AND t.type = 'usage'
+            AND t.created_at >= ${since.toISOString()}::timestamptz
+            AND t.created_at <= ${until.toISOString()}::timestamptz
+          GROUP BY date ORDER BY date ASC`,
+    ),
+    rows<GatewayUsageSpendOrigin>(
+      sql`SELECT COALESCE(t.metadata->>'origin', 'application') AS origin,
+                 a.id AS "applicationId", a.name, a.slug,
+                 COALESCE(-SUM(t.amount), 0)::text AS "amountMicroEur"
+          FROM wallet_transactions t
+          JOIN wallet_accounts w ON w.id = t.account_id
+          LEFT JOIN applications a ON a.id = t.application_id
+          WHERE w.owner_type = 'user' AND w.owner_id = ${userId}
+            AND t.type = 'usage'
+            AND t.created_at >= ${since.toISOString()}::timestamptz
+            AND t.created_at <= ${until.toISOString()}::timestamptz
+          GROUP BY origin, a.id, a.name, a.slug
+          ORDER BY SUM(t.amount) ASC`,
+    ),
+    rows<GatewayUsageSpendDayOrigin>(
+      sql`SELECT to_char(date_trunc('day', t.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS date,
+                 COALESCE(t.metadata->>'origin', 'application') AS origin,
+                 a.id AS "applicationId", a.name, a.slug,
+                 COALESCE(-SUM(t.amount), 0)::text AS "amountMicroEur"
+          FROM wallet_transactions t
+          JOIN wallet_accounts w ON w.id = t.account_id
+          LEFT JOIN applications a ON a.id = t.application_id
+          WHERE w.owner_type = 'user' AND w.owner_id = ${userId}
+            AND t.type = 'usage'
+            AND t.created_at >= ${since.toISOString()}::timestamptz
+            AND t.created_at <= ${until.toISOString()}::timestamptz
+          GROUP BY date, origin, a.id, a.name, a.slug
+          ORDER BY date ASC, SUM(t.amount) ASC`,
+    ),
+  ]);
+
+  const daily = denseDailySeries(
+    dailyRows.map((r) => ({
+      day: r.date,
+      value: {
+        calls: r.calls,
+        tokensIn: r.tokensIn,
+        tokensOut: r.tokensOut,
+      },
+    })),
+    days,
+    { calls: 0, tokensIn: 0, tokensOut: 0 },
+    anchor,
+  ).map((p) => ({ date: p.date, ...p.value }));
+
+  const total = daily.reduce(
+    (acc, entry) => ({
+      calls: acc.calls + entry.calls,
+      tokensIn: acc.tokensIn + entry.tokensIn,
+      tokensOut: acc.tokensOut + entry.tokensOut,
+    }),
+    { calls: 0, tokensIn: 0, tokensOut: 0 },
+  );
+
+  return {
+    range: window.label,
+    ...(window.from === undefined ? {} : { from: window.from }),
+    ...(window.to === undefined ? {} : { to: window.to }),
+    total,
+    spend: {
+      totalMicroEur: String(spendTotalRows[0]?.total ?? "0"),
+      daily: spendDailyRows,
+      origins: spendOriginRows,
+      dailyOrigins: spendDayOriginRows,
+    },
+    daily,
+    models: modelRows,
+    origins: originRows,
+    dailyModels: dayModelRows,
+    dailyOrigins: dayOriginRows,
+  };
+}
+
+export async function getUserGatewayUsage(
+  userId: string,
+  range: StatsRange,
+  now: Date = new Date(),
+): Promise<GatewayUsage> {
+  const days = rangeToDays(range);
+  return queryGatewayUsage(userId, {
+    label: range,
+    days,
+    since: rangeStart(days, now),
+    until: now,
+    anchor: now,
+  });
+}
+
+export async function getUserGatewayUsageBetween(
+  userId: string,
+  from: string,
+  to: string,
+): Promise<GatewayUsage> {
+  const since = new Date(`${from}T00:00:00.000Z`);
+  const anchor = new Date(`${to}T00:00:00.000Z`);
+  const days =
+    Math.round((anchor.getTime() - since.getTime()) / 86_400_000) + 1;
+  const until = new Date(anchor);
+  until.setUTCHours(23, 59, 59, 999);
+  return queryGatewayUsage(userId, {
     label: "custom",
     days,
     since,

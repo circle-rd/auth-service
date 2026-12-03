@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ServerResponse } from "node:http";
-import { getRequestSession } from "../middleware.js";
+import { getRequestSession, requireUserOrBearerCaller } from "../middleware.js";
 import { ERR } from "../errors.js";
 import { getEventBus, type DomainEvent } from "../services/event-bus.js";
 import { deliveryFor, resolveAudience } from "../services/realtime-audience.js";
@@ -61,13 +61,29 @@ export async function eventsRoutes(
   // Long-lived text/event-stream. The response is hijacked: Fastify is not
   // allowed to end or serialise it.
   fastify.get("/", async (req, reply) => {
-    const session = await getRequestSession(req);
-    if (!session) {
-      return reply.status(401).send(ERR.AUTH_001().toJSON());
+    // Browsers use the session cookie; service relays use a user-bound bearer
+    // token minted for this API. Both end up with the same per-user audience.
+    let userId: string;
+    let role = "";
+    if (req.headers.authorization?.startsWith("Bearer ")) {
+      const caller = await requireUserOrBearerCaller(
+        req,
+        reply,
+        "resources:self:manage",
+      );
+      if (!caller) return;
+      userId = caller.userId;
+    } else {
+      const session = await getRequestSession(req);
+      if (!session) {
+        return reply.status(401).send(ERR.AUTH_001().toJSON());
+      }
+      userId = session.user.id;
+      role =
+        ((session.user as Record<string, unknown>).role as
+          string | undefined) ?? "";
     }
-    const role = (session.user as Record<string, unknown>).role as
-      string | undefined;
-    const audience = await resolveAudience(session.user.id, role);
+    const audience = await resolveAudience(userId, role);
 
     reply.hijack();
     const stream = reply.raw;

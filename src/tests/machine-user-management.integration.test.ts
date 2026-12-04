@@ -203,6 +203,28 @@ describe("grantable roles configuration", () => {
 });
 
 describe("POST /api/internal/users/:userId/roles", () => {
+  it("reads the platform roles of a user without changing them", async () => {
+    const superadmin = await signInAs("root@example.com", "superadmin");
+    const target = await signInAs("target@example.com", "user");
+    const client = await boardingClient(superadmin);
+    const token = await machineToken(client, "users:roles:grant");
+    const url = `/api/internal/users/${target.userId}/roles`;
+
+    const before = await call("GET", url, { token });
+    expect(before.status).toBe(200);
+    expect(before.body).toEqual({ userId: target.userId, roles: ["user"] });
+    expect(await db.select().from(machineActionEvents)).toHaveLength(0);
+
+    await call("POST", url, { token }, { role: "developer", reason: "onboarding" });
+    const after = await call("GET", url, { token });
+    expect(after.body).toEqual({ userId: target.userId, roles: ["developer"] });
+
+    expect((await call("GET", url, {})).status).toBe(401);
+    expect(
+      (await call("GET", "/api/internal/users/unknown-user/roles", { token })).status,
+    ).toBe(404);
+  });
+
   it("grants a listed role once and audits the change", async () => {
     const superadmin = await signInAs("root@example.com", "superadmin");
     const target = await signInAs("target@example.com", "user");

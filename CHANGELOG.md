@@ -42,7 +42,7 @@ All notable changes to auth-service are documented in this file. The format foll
 ### Added
 
 - Machine API for a trusted service that runs developer onboarding, all off by default and
-  never in the default machine scopes: `users:roles:grant` (`POST` / `DELETE
+  never in the default machine scopes: `users:roles:grant` (`GET` / `POST` / `DELETE
   /api/internal/users/:userId/roles`, among the roles a superadmin lists as grantable for the
   application with `PUT /api/admin/applications/:id/grantable-roles`, never `admin` or
   `superadmin`, `403 PERM_007`), `users:limits:manage` (`GET` / `PUT

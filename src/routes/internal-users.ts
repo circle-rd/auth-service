@@ -106,6 +106,22 @@ export async function internalUserRoutes(
     return outcome;
   }
 
+  // GET /api/internal/users/:userId/roles
+  fastify.get("/:userId/roles", async (req, reply) => {
+    await requireMachineApplication(
+      req.headers.authorization,
+      "users:roles:grant",
+    );
+    const { userId } = userParamsSchema.parse(req.params);
+    const [row] = await db
+      .select({ role: userTable.role })
+      .from(userTable)
+      .where(eq(userTable.id, userId))
+      .limit(1);
+    if (!row) throw ERR.USR_001();
+    await reply.send({ userId, roles: rolesOf(row.role) });
+  });
+
   // POST /api/internal/users/:userId/roles
   fastify.post("/:userId/roles", async (req, reply) => {
     const caller = await requireMachineApplication(

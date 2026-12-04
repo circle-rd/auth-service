@@ -29,6 +29,7 @@ import { userPaymentMethodRoutes } from "./routes/user-payment-methods.js";
 import { userAccountRoutes } from "./routes/user-account.js";
 import { walletInternalRoutes } from "./routes/wallet-internal.js";
 import { internalUserRoutes } from "./routes/internal-users.js";
+import { internalUserMcpKeyRoutes } from "./routes/internal-user-mcp-keys.js";
 import { internalApplicationRoutes } from "./routes/internal-applications.js";
 import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
 import { developerApplicationRoutes } from "./routes/developer/applications.js";
@@ -208,6 +209,9 @@ export async function buildServer(
     prefix: "/api/internal/wallet",
   });
   await fastify.register(internalUserRoutes, {
+    prefix: "/api/internal/users",
+  });
+  await fastify.register(internalUserMcpKeyRoutes, {
     prefix: "/api/internal/users",
   });
   await fastify.register(internalApplicationRoutes, {

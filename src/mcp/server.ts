@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpCredential } from "./auth.js";
 import { z } from "zod";
 import { config } from "../config.js";
 import { ApiError } from "../errors.js";
@@ -369,42 +370,46 @@ export function createMcpServer(actor: McpActorLike): McpServer {
       }),
   );
 
-  server.registerTool(
-    "rotate_client_secret",
-    {
-      title: "Rotate the client secret",
-      description:
-        "Regenerate a confidential client's secret. The previous secret stops working immediately and the new one is shown once.",
-      inputSchema: clientRefInput,
-    },
-    (args) =>
-      runTool(async () => {
-        const app = await findApplicationByClientId(args.clientId);
-        await assertCanManageApplication(applicationActor, app);
-        const clientSecret = await rotateApplicationClientSecret(app);
-        return { clientId: app.slug, clientSecret };
-      }),
-  );
-
-  server.registerTool(
-    "delete_application",
-    {
-      title: "Delete an application",
-      description:
-        "Delete an application the caller owns. Requires confirm: true.",
-      inputSchema: {
-        ...clientRefInput,
-        confirm: z.literal(true),
+  // Keys reach only the tools needed to build and configure an app: rotating a
+  // client secret or deleting an application requires an OAuth session.
+  if (actor.credential.kind === "oauth") {
+    server.registerTool(
+      "rotate_client_secret",
+      {
+        title: "Rotate the client secret",
+        description:
+          "Regenerate a confidential client's secret. The previous secret stops working immediately and the new one is shown once.",
+        inputSchema: clientRefInput,
       },
-    },
-    (args) =>
-      runTool(async () => {
-        const app = await findApplicationByClientId(args.clientId);
-        await assertCanManageApplication(applicationActor, app);
-        await deleteApplication(app.id);
-        return { clientId: app.slug, deleted: true };
-      }),
-  );
+      (args) =>
+        runTool(async () => {
+          const app = await findApplicationByClientId(args.clientId);
+          await assertCanManageApplication(applicationActor, app);
+          const clientSecret = await rotateApplicationClientSecret(app);
+          return { clientId: app.slug, clientSecret };
+        }),
+    );
+
+    server.registerTool(
+      "delete_application",
+      {
+        title: "Delete an application",
+        description:
+          "Delete an application the caller owns. Requires confirm: true.",
+        inputSchema: {
+          ...clientRefInput,
+          confirm: z.literal(true),
+        },
+      },
+      (args) =>
+        runTool(async () => {
+          const app = await findApplicationByClientId(args.clientId);
+          await assertCanManageApplication(applicationActor, app);
+          await deleteApplication(app.id);
+          return { clientId: app.slug, deleted: true };
+        }),
+    );
+  }
 
   return server;
 }
@@ -412,4 +417,5 @@ export function createMcpServer(actor: McpActorLike): McpServer {
 interface McpActorLike {
   userId: string;
   role: string | null;
+  credential: McpCredential;
 }

@@ -923,6 +923,21 @@ CREATE TABLE "ssh_share_details" (
 	CONSTRAINT "ssh_share_details_meta_user_check" CHECK ("ssh_share_details"."meta_user" ~ '^[a-z0-9][a-z0-9_-]{2,31}$')
 );
 --> statement-breakpoint
+CREATE TABLE "developer_mcp_keys" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" text NOT NULL,
+	"key_hash" text NOT NULL,
+	"masked_key" text NOT NULL,
+	"expires_at" timestamp with time zone,
+	"last_used_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "developer_mcp_keys_user_id_unique" UNIQUE("user_id"),
+	CONSTRAINT "developer_mcp_keys_key_hash_unique" UNIQUE("key_hash"),
+	CONSTRAINT "developer_mcp_keys_hash_check" CHECK (length("developer_mcp_keys"."key_hash") = 43),
+	CONSTRAINT "developer_mcp_keys_masked_check" CHECK (length("developer_mcp_keys"."masked_key") BETWEEN 1 AND 64)
+);
+--> statement-breakpoint
 ALTER TABLE "app_delegation" ADD CONSTRAINT "app_delegation_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "app_permissions" ADD CONSTRAINT "app_permissions_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "app_role_permissions" ADD CONSTRAINT "app_role_permissions_role_id_app_roles_id_fk" FOREIGN KEY ("role_id") REFERENCES "public"."app_roles"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -999,6 +1014,7 @@ ALTER TABLE "ssh_resource_details" ADD CONSTRAINT "ssh_resource_details_resource
 ALTER TABLE "ssh_resource_identities" ADD CONSTRAINT "ssh_resource_identities_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ssh_sessions" ADD CONSTRAINT "ssh_sessions_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "ssh_share_details" ADD CONSTRAINT "ssh_share_details_resource_id_resources_id_fk" FOREIGN KEY ("resource_id") REFERENCES "public"."resources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "developer_mcp_keys" ADD CONSTRAINT "developer_mcp_keys_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "app_delegation_user_app_permission_idx" ON "app_delegation" USING btree ("user_id","application_id","permission");--> statement-breakpoint
 CREATE INDEX "app_delegation_lookup_idx" ON "app_delegation" USING btree ("user_id","application_id","status");--> statement-breakpoint
 CREATE UNIQUE INDEX "app_permissions_app_resource_action_idx" ON "app_permissions" USING btree ("application_id","resource","action");--> statement-breakpoint

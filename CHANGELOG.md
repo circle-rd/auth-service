@@ -6,6 +6,16 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Developer MCP keys.** Each developer account can hold one `cmk_…` key for `/mcp`, stored
+  as a SHA-256 digest and shown once. The owner chooses its lifetime (30 days, 90 days,
+  365 days or never). Keys cannot call `rotate_client_secret` or `delete_application`.
+  Machine routes `GET|POST|DELETE /api/internal/users/:userId/mcp-key` require the new
+  machine scope `users:mcp-key:manage`.
+  Migration: `drizzle/0000_initial_schema.sql` is regenerated with the `developer_mcp_keys`
+  table; existing databases are reset.
+
 ### Breaking
 
 - **Application-scoped resources.** An application sees and uses only the resources it owns

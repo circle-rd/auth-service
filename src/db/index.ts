@@ -5,6 +5,7 @@ import * as resourceSchema from "./resource-schema.js";
 import * as gatewaySchema from "./gateway-schema.js";
 import * as gatewayKeySchema from "./gateway-key-schema.js";
 import * as sshSchema from "./ssh-schema.js";
+import * as mcpKeySchema from "./mcp-key-schema.js";
 import { config } from "../config.js";
 
 const queryClient = postgres(config.db.url);
@@ -15,6 +16,7 @@ export const db = drizzle(queryClient, {
     ...gatewaySchema,
     ...gatewayKeySchema,
     ...sshSchema,
+    ...mcpKeySchema,
   },
   logger: config.logSql,
 });

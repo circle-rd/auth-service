@@ -25,6 +25,7 @@ export const MACHINE_SCOPES = [
   "users:limits:manage",
   "applications:mode:write",
   "applications:owned:read",
+  "users:mcp-key:manage",
   ...EXTERNAL_MACHINE_SCOPES,
 ] as const;
 export type MachineScope = (typeof MACHINE_SCOPES)[number];

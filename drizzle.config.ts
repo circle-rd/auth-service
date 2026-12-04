@@ -10,6 +10,7 @@ export default defineConfig({
     "./src/db/gateway-schema.ts",
     "./src/db/gateway-key-schema.ts",
     "./src/db/ssh-schema.ts",
+    "./src/db/mcp-key-schema.ts",
   ],
   dialect: "postgresql",
   dbCredentials: {

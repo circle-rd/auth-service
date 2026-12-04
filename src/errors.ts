@@ -238,6 +238,12 @@ export const ERR = {
   KEY_005: (msg = "Active gateway key limit reached") =>
     new ApiError(409, "KEY_005", msg),
 
+  // ── MCP ───────────────────────────────────────────────────────────────────
+  MCP_001: (msg = "Invalid, expired or revoked MCP key") =>
+    new ApiError(401, "MCP_001", msg),
+  MCP_002: (msg = "No MCP key exists for this account") =>
+    new ApiError(404, "MCP_002", msg),
+
   // ── SRV ───────────────────────────────────────────────────────────────────
   SRV_001: (msg = "Internal server error") => new ApiError(500, "SRV_001", msg),
   SRV_002: (msg = "Service temporarily unavailable") =>

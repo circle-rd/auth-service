@@ -5,7 +5,13 @@ export interface MachineActionInput {
   /** The calling machine client: the application slug and id. */
   clientId: string;
   applicationId: string;
-  action: "role.grant" | "role.revoke" | "limit.set" | "application.state";
+  action:
+    | "role.grant"
+    | "role.revoke"
+    | "limit.set"
+    | "application.state"
+    | "mcp-key.issue"
+    | "mcp-key.revoke";
   subjectType: "user" | "application";
   subjectId: string;
   detail: Record<string, unknown>;

@@ -62,6 +62,7 @@ describe("Templated auth pages (integration)", () => {
       id: "oc-acme",
       clientId: "acme",
       redirectUris: ["https://app.example.com/callback"],
+      postLogoutRedirectUris: ["https://app.example.com/logout/callback"],
       enableEndSession: true,
     });
 
@@ -99,17 +100,31 @@ describe("Templated auth pages (integration)", () => {
     );
   });
 
-  it("resolves the calling application from an unverified id_token_hint", async () => {
+  it("adds the hint audience as client_id before the logout confirmation", async () => {
     const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ aud: "acme" })).toString("base64url");
-    const res = await handle.app.inject({
+    const hint = `${header}.${payload}.sig`;
+    const callback = encodeURIComponent(
+      "https://app.example.com/logout/callback",
+    );
+
+    const initial = await handle.app.inject({
       method: "GET",
-      url: `/api/auth/oauth2/end-session?id_token_hint=${header}.${payload}.sig`,
+      url: `/api/auth/oauth2/end-session?post_logout_redirect_uri=${callback}&id_token_hint=${hint}`,
       headers: { cookie: sessionCookie, accept: "text/html" },
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body).toContain(
+    expect(initial.statusCode).toBe(302);
+    expect(initial.headers.location).toContain("client_id=acme");
+
+    const confirmation = await handle.app.inject({
+      method: "GET",
+      url: String(initial.headers.location),
+      headers: { cookie: sessionCookie, accept: "text/html" },
+    });
+
+    expect(confirmation.statusCode).toBe(200);
+    expect(confirmation.body).toContain(
       "confirm|acme|Acme|https://cdn.example.com/acme.png|Sign out?",
     );
   });
@@ -165,6 +180,36 @@ describe("Templated auth pages (integration)", () => {
     expect(confirmed.body).toContain('data-test="logout"');
     expect(confirmed.body).toContain("success|");
     expect(confirmed.body).toContain("Signed out");
+  });
+
+  it("redirects to the registered post-logout URI after confirmation", async () => {
+    const confirmation = await handle.app.inject({
+      method: "GET",
+      url:
+        "/api/auth/oauth2/end-session?client_id=acme&post_logout_redirect_uri=" +
+        encodeURIComponent("https://app.example.com/logout/callback"),
+      headers: { cookie: sessionCookie, accept: "text/html" },
+    });
+    expect(confirmation.statusCode).toBe(200);
+    const confirmationCookies = cookiesFromResponse(
+      confirmation.headers["set-cookie"],
+    );
+
+    const confirmed = await handle.app.inject({
+      method: "POST",
+      url: "/api/auth/oauth2/end-session/confirm",
+      payload: "action=confirm",
+      headers: {
+        cookie: `${sessionCookie}; ${confirmationCookies}`,
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "text/html",
+      },
+    });
+
+    expect(confirmed.statusCode).toBe(302);
+    expect(confirmed.headers.location).toBe(
+      "https://app.example.com/logout/callback",
+    );
   });
 
   it("renders the consent page with labelled scopes", async () => {

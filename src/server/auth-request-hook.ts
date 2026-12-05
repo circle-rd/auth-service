@@ -182,6 +182,22 @@ export function registerAuthRequestHook(
       ? await resolveLogoutPageContext(req)
       : null;
 
+    // BetterAuth only persists the post-logout redirect in its signed
+    // confirmation cookie when `client_id` is present. RPs that send only an
+    // `id_token_hint` (the common OIDC shape) would otherwise confirm the
+    // logout and land on the generic success page instead of their callback.
+    // Add the client derived from the hint and let BetterAuth re-evaluate the
+    // request; no session or cookie is changed by this redirect.
+    if (
+      req.method === "GET" &&
+      logoutContext?.appSlug &&
+      !new URL(req.url ?? "", "http://localhost").searchParams.has("client_id")
+    ) {
+      const target = new URL(req.url ?? "", "http://localhost");
+      target.searchParams.set("client_id", logoutContext.appSlug);
+      return reply.redirect(target.pathname + target.search);
+    }
+
     reply.hijack();
     if (logoutContext) {
       installLogoutResponseInterceptor(fastify.log, reply, logoutContext);

@@ -738,6 +738,7 @@ describe("renderAuthPage", () => {
           }
           if (page === "two-factor") {
             expect(html).not.toContain("/auth?");
+            expect(html).not.toContain("redirectAfterMfa");
             expect(html).toContain("/api/auth/mfa/passkey/options");
             expect(html).toContain(
               "/api/auth/mfa/passkey/verify-authentication",

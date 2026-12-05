@@ -6,6 +6,21 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **RP-initiated logout with an `id_token_hint` now returns to the application.**
+  BetterAuth only stores `post_logout_redirect_uri` in its signed confirmation
+  state when `client_id` is present. The logout interceptor now derives the
+  client from the hint and reissues the same GET with `client_id`, so confirming
+  the templated page redirects to the registered callback instead of clearing
+  the confirmation cookie and failing on a second click.
+- **Raiversed passkey MFA completes.** The passkey branch called the login-only
+  `redirectAfterMfa` helper from the standalone two-factor page; it now uses the
+  page's `redirectAfter` helper.
+- **Raiversed login/register now host the split RAIVERSED shell directly**:
+  black-and-white pitch on the left, authentication form on the right, with the
+  same copy and footer treatment as the former intermediate page.
+
 ### Added
 
 - **Complete server-rendered auth journey.** `logout` (RP-initiated logout),

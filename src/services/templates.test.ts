@@ -638,4 +638,93 @@ describe("renderAuthPage", () => {
       );
     });
   });
+
+  function assertInlineScriptsParse(html: string): void {
+    const scripts = Array.from(
+      html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g),
+    );
+    for (const match of scripts) {
+      const source = match[1] ?? "";
+      if (!source.trim()) continue;
+      expect(() => new Function(source)).not.toThrow();
+    }
+  }
+
+  describe("application template sets", () => {
+    const apps = ["raiversed", "gine", "vandal-app", "mcp-central"];
+    const base = {
+      actionUrl: "/api/auth/sign-in/email",
+      redirectTo: "/",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      appName: "Acme",
+      logoUrl: "https://cdn.example.com/logo.svg",
+      logoDarkUrl: "https://cdn.example.com/logo-dark.svg",
+      email: "user@example.com",
+      oauthQuery: "client_id=acme&sig=abc",
+      clientSlug: "acme",
+      clientName: "Acme",
+      clientIconUrl: "https://cdn.example.com/acme.png",
+      logoutState: "confirm" as const,
+      logoutHeading: "Sign out?",
+      logoutMessage: "End this session?",
+      logoutConfirmUrl: "/api/auth/oauth2/end-session/confirm",
+      resetToken: "token-123",
+      resetError: "",
+      deviceAutoCloseSeconds: 5,
+      pageData: {
+        SCOPES: [{ id: "openid", label: "Verify your identity" }],
+        CONSENT_INVALID: false,
+        CARD: null,
+        CARD_AVAILABLE: true,
+        APPLICATION_NAME: "Acme",
+        RETURN_TO: "",
+        ALLOW_REGISTER: true,
+      },
+    };
+
+    for (const app of apps) {
+      for (const page of ["login", "two-factor", "device"] as const) {
+        it(`renders ${app}/${page}`, () => {
+          const html = renderAuthPage(page, base, app, BUILTIN_TEMPLATES_DIR);
+          expect(html.length).toBeGreaterThan(100);
+          assertInlineScriptsParse(html);
+          if (page === "login") {
+            expect(html).not.toContain("/auth?");
+            expect(html).toContain("/two-factor");
+          }
+          if (page === "two-factor") {
+            expect(html).not.toContain("/auth?");
+            expect(html).toContain("/api/auth/mfa/passkey/options");
+            expect(html).toContain(
+              "/api/auth/mfa/passkey/verify-authentication",
+            );
+          }
+          if (page === "device") {
+            expect(html).toContain("showSuccess");
+            expect(html).toContain("AUTO_CLOSE_SECONDS");
+          }
+        });
+      }
+    }
+
+    for (const page of [
+      "logout",
+      "consent",
+      "forgot-password",
+      "reset-password",
+      "card",
+    ] as const) {
+      it(`renders raiversed/${page}`, () => {
+        const html = renderAuthPage(
+          page,
+          base,
+          "raiversed",
+          BUILTIN_TEMPLATES_DIR,
+        );
+        expect(html.length).toBeGreaterThan(100);
+        assertInlineScriptsParse(html);
+      });
+    }
+  });
 });

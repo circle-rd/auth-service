@@ -283,17 +283,20 @@
     async function loadMethods() {
       let methods = [];
       let backupCodesAvailable = false;
+      let loaded = false;
       try {
         const res = await fetch(AUTH_URL + '/api/auth/mfa/methods', { credentials: 'include' });
         const data = await res.json().catch(() => null);
         if (res.ok && data && Array.isArray(data.methods)) {
           methods = data.methods;
           backupCodesAvailable = data.backupCodesAvailable === true;
+          loaded = true;
         }
       } catch {
-        // Fall through to the generic error below; the server remains the
-        // authority on whether a factor can be used.
+        // Fall through to the code form below: the verify endpoint remains
+        // the authority and may still accept TOTP or a backup code.
       }
+      if (!loaded) methods = ['totp'];
 
       const hasTotp = methods.includes('totp');
       const hasPasskey = methods.includes('passkey');
@@ -317,6 +320,7 @@
         errorBox.textContent = 'No second factor is available for this account.';
       }
 
+      totpSubmit.disabled = !hasTotp;
       backupSub.disabled = !hasBackup;
       mfaLocked = false;
       if (hasTotp) setTimeout(() => otpInputs[0]?.focus(), 50);

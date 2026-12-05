@@ -15,6 +15,12 @@ All notable changes to auth-service are documented in this file. The format foll
   success screen with the application identity, a five-second progress bar and
   an automatic `window.close()` attempt. New variables are documented in the
   custom-templates guide. No database change.
+- **Raiversed template set completed.** Added `logout`, `consent`,
+  `forgot-password`, `reset-password` and `card`, and brought `login`,
+  `two-factor` and `device` in line with the new passkey and device-success
+  flows. The `gine`, `vandal-app` and `mcp-central` template sets received the
+  same functional fixes (passkey routing and device success screen) without
+  changing their visual design.
 - **Developer MCP keys.** Each developer account can hold one `cmk_…` key for `/mcp`, stored
   as a SHA-256 digest and shown once. The owner chooses its lifetime (30 days, 90 days,
   365 days or never). Keys cannot call `rotate_client_secret` or `delete_application`.

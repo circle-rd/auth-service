@@ -21,6 +21,11 @@ All notable changes to auth-service are documented in this file. The format foll
   flows. The `gine`, `vandal-app` and `mcp-central` template sets received the
   same functional fixes (passkey routing and device success screen) without
   changing their visual design.
+- **Gine, Vandal and MCP Central template sets completed.** Added the missing
+  pages (`accept-invitation`, `email-verified`, `logout`, `consent`,
+  `forgot-password`, `reset-password`, delegated billing pages) and the four
+  missing transactional emails, themed with each application's existing design
+  tokens.
 - **Developer MCP keys.** Each developer account can hold one `cmk_…` key for `/mcp`, stored
   as a SHA-256 digest and shown once. The owner chooses its lifetime (30 days, 90 days,
   365 days or never). Keys cannot call `rotate_client_secret` or `delete_application`.

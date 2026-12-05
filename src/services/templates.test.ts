@@ -410,7 +410,7 @@ describe("renderAuthPage", () => {
           appSlug: "",
           authUrl: "https://auth.example.com",
           appName: "Auth",
-          invitationKind: "organization",
+          invitationKind: "organization" as const,
           invitationId: "inv-1",
           targetName: "Acme & </script><img src=x>",
           email: "user@example.com",
@@ -640,8 +640,9 @@ describe("renderAuthPage", () => {
   });
 
   function assertInlineScriptsParse(html: string): void {
+    const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
     const scripts = Array.from(
-      html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g),
+      withoutComments.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g),
     );
     for (const match of scripts) {
       const source = match[1] ?? "";
@@ -672,19 +673,61 @@ describe("renderAuthPage", () => {
       resetToken: "token-123",
       resetError: "",
       deviceAutoCloseSeconds: 5,
+      targetName: "Acme",
+      inviterName: "Ada",
+      invitationRole: "member",
+      sessionEmail: "user@example.com",
+      sessionMatches: true,
+      hasAccount: true,
+      acceptUrl: "/api/invitations/accept",
+      socialUrl: "/api/invitations/social",
+      invitationToken: "invite-token",
+      invitationKind: "organization" as const,
+      invitationId: "invite-id",
       pageData: {
         SCOPES: [{ id: "openid", label: "Verify your identity" }],
         CONSENT_INVALID: false,
         CARD: null,
         CARD_AVAILABLE: true,
+        APPLICATION_ID: "app-1",
         APPLICATION_NAME: "Acme",
+        BILLING_PORTAL_AVAILABLE: false,
+        PLANS: [],
+        FEATURES: [],
+        HAS_FEATURES: false,
+        INVOICES: [],
+        HAS_INVOICES: false,
+        NEXT_CURSOR: null,
+        LOCALE: "en",
+        PERIOD_START: "2026-01-01",
         RETURN_TO: "",
         ALLOW_REGISTER: true,
       },
     };
 
+    const pages = [
+      "login",
+      "register",
+      "two-factor",
+      "device",
+      "verify-email",
+      "email-verified",
+      "select-org",
+      "complete-registration",
+      "accept-invitation",
+      "error",
+      "logout",
+      "consent",
+      "forgot-password",
+      "reset-password",
+      "subscribe",
+      "invoices",
+      "billing-usage",
+      "card",
+    ] as const;
+
     for (const app of apps) {
-      for (const page of ["login", "two-factor", "device"] as const) {
+      for (const page of pages) {
         it(`renders ${app}/${page}`, () => {
           const html = renderAuthPage(page, base, app, BUILTIN_TEMPLATES_DIR);
           expect(html.length).toBeGreaterThan(100);
@@ -706,25 +749,6 @@ describe("renderAuthPage", () => {
           }
         });
       }
-    }
-
-    for (const page of [
-      "logout",
-      "consent",
-      "forgot-password",
-      "reset-password",
-      "card",
-    ] as const) {
-      it(`renders raiversed/${page}`, () => {
-        const html = renderAuthPage(
-          page,
-          base,
-          "raiversed",
-          BUILTIN_TEMPLATES_DIR,
-        );
-        expect(html.length).toBeGreaterThan(100);
-        assertInlineScriptsParse(html);
-      });
     }
   });
 });

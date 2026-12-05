@@ -1,7 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+  readdirSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderEmail, resolveEmailTemplate } from "./email-templates.js";
 
 describe("renderEmail", () => {
@@ -286,4 +294,48 @@ from: foo@bar
       /No email template found/,
     );
   });
+});
+
+describe("application email sets", () => {
+  const root = fileURLToPath(new URL("../../templates", import.meta.url));
+  const vars = {
+    appName: "Acme",
+    appSlug: "acme",
+    authUrl: "https://auth.example.com",
+    supportEmail: "support@example.com",
+    logoUrl: "",
+    hasLogo: false,
+    logoCid: "",
+    url: "https://auth.example.com/action",
+    email: "user@example.com",
+    newEmail: "new@example.com",
+    otp: "123456",
+    expiresInHours: 24,
+    expiresInMinutes: 10,
+    inviterName: "Ada",
+    organizationName: "Acme Org",
+    orgName: "Acme Org",
+    domain: "example.com",
+    role: "member",
+    ownerAppName: "Acme",
+    resourceName: "Project",
+    planName: "Pro",
+    amount: "$10",
+    reason: "card_declined",
+    type: "invitation",
+  };
+
+  for (const app of ["raiversed", "gine", "vandal-app", "mcp-central"]) {
+    const dir = join(root, app, "emails");
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith(".eml")) continue;
+      it(`renders ${app}/${file}`, () => {
+        const out = renderEmail(file.slice(0, -4), vars, app, root);
+        expect(out.subject.length).toBeGreaterThan(0);
+        expect(out.html.length).toBeGreaterThan(100);
+        expect(out.text.length).toBeGreaterThan(20);
+      });
+    }
+  }
 });

@@ -35,6 +35,10 @@ describe("Dockerfile ships built-in templates", () => {
       "invoices",
       "billing-usage",
       "card",
+      "logout",
+      "consent",
+      "forgot-password",
+      "reset-password",
     ]) {
       expect(
         existsSync(join(root, "templates", "default", `${page}.html`)),

@@ -58,6 +58,8 @@ import { registerEdgePlugins } from "./server/edge-plugins.js";
 import { registerAuthRequestHook } from "./server/auth-request-hook.js";
 import { PRESENCE_INTERVAL_MS } from "./server/rate-limit-policy.js";
 import { registerAuthPages } from "./server/auth-pages.js";
+import { registerConsentPage } from "./server/consent-page.js";
+import { registerPasswordPages } from "./server/password-pages.js";
 import {
   createSpaFallback,
   registerSpaNotFound,
@@ -138,6 +140,8 @@ export async function buildServer(
   await registerStaticFrontend(fastify, frontendDist);
 
   registerAuthPages(fastify, { frontendDist, sendSpaFallback });
+  registerConsentPage(fastify, { frontendDist, sendSpaFallback });
+  registerPasswordPages(fastify, { frontendDist, sendSpaFallback });
 
   registerAuthRequestHook(fastify, rateLimitStore);
 

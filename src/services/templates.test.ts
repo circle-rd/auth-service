@@ -494,4 +494,148 @@ describe("renderAuthPage", () => {
       expect(cardStart).toBeGreaterThan(bannerStart);
     });
   });
+
+  describe("public journey templates", () => {
+    const base = {
+      actionUrl: "",
+      redirectTo: "/",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      clientSlug: "acme",
+      clientName: "Acme",
+      clientIconUrl: "https://cdn.example.com/acme.png",
+    };
+
+    it("renders the logout states without the plugin markup", () => {
+      const confirm = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "confirm",
+          logoutHeading: "Sign out?",
+          logoutMessage: "End this session?",
+          logoutConfirmUrl: "/api/auth/oauth2/end-session/confirm",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(confirm).toContain(
+        'action="/api/auth/oauth2/end-session/confirm"',
+      );
+      expect(confirm).toContain('value="confirm"');
+      expect(confirm).toContain("Acme");
+      expect(confirm).not.toContain("data-oidc-logout");
+
+      const success = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "success",
+          logoutHeading: "Signed out",
+          logoutMessage: "You have been signed out.",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(success).toContain("Signed out");
+      expect(success).toContain("Sign in again");
+
+      const error = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "error",
+          logoutHeading: "Logout failed",
+          logoutMessage: "Try again.",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(error).toContain("Logout failed");
+      expect(error).toContain("Back to sign in");
+    });
+
+    it("renders the consent page with scopes", () => {
+      const html = renderAuthPage(
+        "consent",
+        {
+          ...base,
+          oauthQuery: "client_id=acme&scope=openid&sig=abc",
+          pageData: {
+            CONSENT_INVALID: false,
+            SCOPES: [
+              { id: "openid", label: "Verify your identity" },
+              { id: "profile", label: "Read your profile" },
+            ],
+          },
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+
+      expect(html).toContain("Authorization request");
+      expect(html).toContain("Verify your identity");
+      expect(html).toContain("Read your profile");
+      expect(html).toContain("/api/auth/oauth2/consent");
+    });
+
+    it("renders the password reset request and landing pages", () => {
+      const forgot = renderAuthPage(
+        "forgot-password",
+        { ...base, loginUrl: "/login" },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(forgot).toContain("Reset your password");
+      expect(forgot).toContain("/api/auth/request-password-reset");
+
+      const reset = renderAuthPage(
+        "reset-password",
+        {
+          ...base,
+          loginUrl: "/login",
+          resetToken: "token-123",
+          resetError: "",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(reset).toContain("Choose a new password");
+      expect(reset).toContain('id="reset-token" value="token-123"');
+      expect(reset).toContain("/api/auth/reset-password");
+    });
+
+    it("keeps passkey MFA inside the template flow", () => {
+      const login = renderAuthPage(
+        "login",
+        {
+          actionUrl: "/api/auth/sign-in/email",
+          redirectTo: "/",
+          appSlug: "acme",
+          authUrl: "https://auth.example.com",
+        },
+        null,
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(login).not.toContain("/auth?");
+      expect(login).toContain("/two-factor");
+
+      const twoFactor = renderAuthPage(
+        "two-factor",
+        {
+          actionUrl: "",
+          redirectTo: "/",
+          appSlug: "acme",
+          authUrl: "https://auth.example.com",
+        },
+        null,
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(twoFactor).not.toContain("/auth?");
+      expect(twoFactor).toContain("/api/auth/mfa/passkey/options");
+      expect(twoFactor).toContain(
+        "/api/auth/mfa/passkey/verify-authentication",
+      );
+    });
+  });
 });

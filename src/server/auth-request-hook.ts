@@ -10,6 +10,11 @@ import {
 import { ERR } from "../errors.js";
 import type { RateLimitStore } from "../services/rate-limit-store.js";
 import {
+  installLogoutResponseInterceptor,
+  isLogoutPageRequest,
+  resolveLogoutPageContext,
+} from "./logout-response.js";
+import {
   AUTH_RATE_PATHS,
   AUTH_RATE_WINDOW,
   DEVICE_RATE_MAX,
@@ -173,7 +178,14 @@ export function registerAuthRequestHook(
       }
     }
 
+    const logoutContext = isLogoutPageRequest(req)
+      ? await resolveLogoutPageContext(req)
+      : null;
+
     reply.hijack();
+    if (logoutContext) {
+      installLogoutResponseInterceptor(fastify.log, reply, logoutContext);
+    }
     if (urlPath === "/api/auth/jwks") {
       // Public signing keys: safe to cache briefly everywhere, and the short
       // TTL keeps a rotated key set from lingering in intermediaries.

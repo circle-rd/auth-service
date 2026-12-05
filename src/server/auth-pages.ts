@@ -16,25 +16,11 @@ import {
 } from "../services/last-login-method.js";
 import { db } from "../db/index.js";
 import { applications } from "../db/schema.js";
+import { deviceCode } from "../db/auth-schema.js";
 import { eq } from "drizzle-orm";
 import type { SpaFallback } from "./spa.js";
-
-/**
- * Accept a same-origin relative path and nothing else.
- *
- * A leading `//` makes the value protocol-relative, and browsers treat a
- * leading backslash like a slash — so `/\/evil.com` and `/\evil.com` would both
- * resolve to another origin. Either form would turn a `redirectTo` or a
- * back-to-sign-in link into an open redirect, so any backslash or whitespace is
- * rejected outright.
- */
-function safeRelativePath(value: unknown, fallback = "/"): string {
-  if (typeof value !== "string") return fallback;
-  if (!value.startsWith("/")) return fallback;
-  if (value.startsWith("//")) return fallback;
-  if (/[\\\s]/.test(value)) return fallback;
-  return value;
-}
+import { safeRelativePath } from "../services/safe-url.js";
+import { applicationBranding } from "../services/app-branding.js";
 
 export function registerAuthPages(
   fastify: FastifyInstance,
@@ -323,17 +309,40 @@ export function registerAuthPages(
       return reply.callNotFound();
     }
 
+    const query = req.query as Record<string, string>;
+    const userCode = typeof query.user_code === "string" ? query.user_code : "";
+    let clientSlug = "";
+    if (userCode) {
+      const [row] = await db
+        .select({
+          clientId: deviceCode.clientId,
+          oauthClientId: deviceCode.oauthClientId,
+          expiresAt: deviceCode.expiresAt,
+        })
+        .from(deviceCode)
+        .where(eq(deviceCode.userCode, userCode))
+        .limit(1);
+      if (row && row.expiresAt > new Date()) {
+        clientSlug = row.clientId ?? row.oauthClientId ?? "";
+      }
+    }
+    const branding = clientSlug ? await applicationBranding(clientSlug) : null;
+
     try {
       const html = renderAuthPage(
         "device",
         {
           actionUrl: "",
           redirectTo: "",
-          appSlug: "",
+          appSlug: branding?.slug ?? "",
           authUrl: config.betterAuth.url,
           sessionEmail: session.user.email,
+          clientSlug: branding?.slug ?? "",
+          clientName: branding?.name ?? "",
+          clientIconUrl: branding?.iconUrl ?? "",
+          deviceAutoCloseSeconds: 5,
         },
-        null,
+        branding?.slug ?? null,
         config.templatesDir,
       );
       return reply
@@ -341,7 +350,7 @@ export function registerAuthPages(
         .header("content-type", "text/html; charset=utf-8")
         .send(html);
     } catch (err) {
-      return sendSpaFallback(reply, "device", null, err);
+      return sendSpaFallback(reply, "device", branding?.slug ?? null, err);
     }
   });
 }

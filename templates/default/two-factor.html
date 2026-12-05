@@ -158,6 +158,18 @@
       transition: border-color .15s, box-shadow .15s;
     }
     .backup-input:focus { border-color: var(--border-focus); box-shadow: 0 0 0 3px var(--primary-glow); }
+    .passkey-panel { margin-bottom: 1rem; }
+    .passkey-copy { font-size: 0.8125rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 0.75rem; text-align: center; }
+    .btn-outline {
+      background: transparent; color: var(--text); border-color: var(--border);
+    }
+    .btn-outline:hover:not(:disabled) { border-color: var(--text-subtle); }
+    .btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
+    .divider {
+      display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0;
+      font-size: 0.75rem; color: var(--text-subtle); text-transform: uppercase; letter-spacing: 0.06em;
+    }
+    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
   </style>
 </head>
 <body>
@@ -175,6 +187,12 @@
 
     <div class="card">
       <div class="error-box" id="error-box"><%= it.ERROR_MESSAGE %></div>
+
+      <div class="passkey-panel" id="passkey-panel" hidden>
+        <p class="passkey-copy">Use the passkey saved in this browser or on your device.</p>
+        <button type="button" class="btn btn-outline" id="passkey-submit">Use a passkey</button>
+        <div class="divider" id="passkey-divider">or use a code</div>
+      </div>
 
       <form id="totp-form" novalidate>
         <input type="hidden" id="redirectTo" value="<%= it.REDIRECT_TO %>" />
@@ -237,25 +255,6 @@
       }
     }
 
-    async function redirectToPasskeyChallenge() {
-      try {
-        const res = await fetch(AUTH_URL + '/api/auth/mfa/methods', { credentials: 'include' });
-        if (!res.ok) return false;
-        const data = await res.json().catch(() => null);
-        if (!data || !Array.isArray(data.methods) || !data.methods.includes('passkey')) return false;
-        const form = document.getElementById('login-form');
-        const oauthQuery = form ? form.oauthQuery.value : (document.getElementById('oauthQuery')?.value || '');
-        const redirectTo = form ? (form.redirectTo.value || '/') : (document.getElementById('redirectTo')?.value || '/');
-        const params = new URLSearchParams();
-        params.set('redirectTo', oauthQuery ? '/api/auth/oauth2/authorize?' + oauthQuery : redirectTo);
-        params.set('mfa', 'pending');
-        window.location.href = '/auth?' + params.toString();
-        return true;
-      } catch {
-        return false;
-      }
-    }
-
     const errorBox   = document.getElementById('error-box');
     const otpGroup   = document.getElementById('otp-group');
     const otpInputs  = Array.from(otpGroup.querySelectorAll('.otp-input'));
@@ -268,19 +267,62 @@
     const redirectTo = document.getElementById('redirectTo').value || '/';
     const oauthQuery = document.getElementById('oauthQuery').value;
 
+    const passkeyPanel = document.getElementById('passkey-panel');
+    const passkeySubmit = document.getElementById('passkey-submit');
+    const passkeyDivider = document.getElementById('passkey-divider');
+    const subtitle = document.getElementById('subtitle');
+
     let mfaMode = 'totp';
-    // While the passkey discovery is in flight, a TOTP/backup success must not
-    // race the passkey redirect that follows it.
+    // Methods discovery is asynchronous. Keep every submit disabled until it
+    // finishes so a TOTP success cannot race the passkey offer.
     let mfaLocked = true;
     totpSubmit.disabled = true;
     backupSub.disabled = true;
-    redirectToPasskeyChallenge().then((redirecting) => {
-      if (redirecting) return;
+    passkeySubmit.disabled = true;
+
+    async function loadMethods() {
+      let methods = [];
+      let backupCodesAvailable = false;
+      try {
+        const res = await fetch(AUTH_URL + '/api/auth/mfa/methods', { credentials: 'include' });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && Array.isArray(data.methods)) {
+          methods = data.methods;
+          backupCodesAvailable = data.backupCodesAvailable === true;
+        }
+      } catch {
+        // Fall through to the generic error below; the server remains the
+        // authority on whether a factor can be used.
+      }
+
+      const hasTotp = methods.includes('totp');
+      const hasPasskey = methods.includes('passkey');
+      const hasBackup = backupCodesAvailable || hasTotp;
+
+      if (hasPasskey) {
+        passkeyPanel.hidden = false;
+        passkeySubmit.disabled = false;
+      }
+      if (!hasTotp) {
+        totpForm.hidden = true;
+      }
+      if (!hasBackup) {
+        toggleBtn.hidden = true;
+      }
+      if (!hasTotp && hasPasskey) {
+        subtitle.textContent = 'Use your passkey to finish signing in.';
+        passkeyDivider.hidden = true;
+      }
+      if (!hasTotp && !hasPasskey) {
+        errorBox.textContent = 'No second factor is available for this account.';
+      }
+
+      backupSub.disabled = !hasBackup;
       mfaLocked = false;
-      totpSubmit.disabled = false;
-      backupSub.disabled = false;
-      setTimeout(() => otpInputs[0]?.focus(), 50);
-    });
+      if (hasTotp) setTimeout(() => otpInputs[0]?.focus(), 50);
+    }
+
+    loadMethods();
 
     function resetOtp() {
       otpInputs.forEach(i => { i.value = ''; i.classList.remove('is-filled'); });
@@ -324,6 +366,87 @@
 
     totpForm.addEventListener('submit', (e) => { e.preventDefault(); submitTotp(); });
     backupForm.addEventListener('submit', (e) => { e.preventDefault(); submitBackup(); });
+
+    function base64UrlToBuffer(value) {
+      const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '==='.slice((base64.length + 3) % 4);
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    function bufferToBase64Url(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    async function submitPasskey() {
+      if (mfaLocked) return;
+      errorBox.textContent = '';
+      passkeySubmit.disabled = true;
+      passkeySubmit.textContent = 'Waiting for passkey…';
+      try {
+        const optionsRes = await fetch(AUTH_URL + '/api/auth/mfa/passkey/options', {
+          credentials: 'include',
+        });
+        const options = await optionsRes.json().catch(() => ({}));
+        if (!optionsRes.ok) {
+          throw new Error(options?.error?.message ?? options?.message ?? 'Could not start passkey verification.');
+        }
+        if (!window.PublicKeyCredential || !navigator.credentials) {
+          throw new Error('This browser does not support passkeys.');
+        }
+
+        const publicKey = Object.assign({}, options, {
+          challenge: base64UrlToBuffer(options.challenge),
+          allowCredentials: (options.allowCredentials || []).map((credential) => Object.assign({}, credential, {
+            id: base64UrlToBuffer(credential.id),
+          })),
+        });
+        const credential = await navigator.credentials.get({ publicKey });
+        if (!credential) throw new Error('Passkey verification was cancelled.');
+
+        const response = {
+          id: credential.id,
+          rawId: bufferToBase64Url(credential.rawId),
+          type: credential.type,
+          response: {
+            clientDataJSON: bufferToBase64Url(credential.response.clientDataJSON),
+            authenticatorData: bufferToBase64Url(credential.response.authenticatorData),
+            signature: bufferToBase64Url(credential.response.signature),
+            userHandle: credential.response.userHandle
+              ? bufferToBase64Url(credential.response.userHandle)
+              : null,
+          },
+          clientExtensionResults: credential.getClientExtensionResults(),
+          authenticatorAttachment: credential.authenticatorAttachment || undefined,
+        };
+
+        const res = await fetch(AUTH_URL + '/api/auth/mfa/passkey/verify-authentication', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'Origin': window.location.origin },
+          body: JSON.stringify({
+            response: response,
+            oauth_query: oauthQuery || undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error?.message ?? data?.message ?? 'Passkey verification failed.');
+        }
+        await redirectAfter(data);
+      } catch (err) {
+        errorBox.textContent = err instanceof Error ? err.message : 'Passkey verification failed.';
+        passkeySubmit.disabled = false;
+        passkeySubmit.textContent = 'Use a passkey';
+      }
+    }
+
+    passkeySubmit.addEventListener('click', submitPasskey);
 
     async function submitTotp() {
       if (mfaLocked) return;

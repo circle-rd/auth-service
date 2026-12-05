@@ -35,6 +35,10 @@ export type PageName =
   | "select-org"
   | "two-factor"
   | "device"
+  | "logout"
+  | "consent"
+  | "forgot-password"
+  | "reset-password"
   | "error"
   | "complete-registration"
   | "accept-invitation"
@@ -230,6 +234,23 @@ export interface TemplateVars {
   appName?: string;
   logoUrl?: string;
   logoDarkUrl?: string;
+  // Calling relying-party identity, for pages that must name the application
+  // involved (`logout`, `consent`, `device`, password reset). Values always come
+  // from the applications table, never from the query string.
+  clientSlug?: string;
+  clientName?: string;
+  clientIconUrl?: string;
+  // Logout confirmation page state, filled by the end-session interceptor.
+  logoutState?: "confirm" | "success" | "error";
+  logoutHeading?: string;
+  logoutMessage?: string;
+  logoutNotice?: string;
+  logoutConfirmUrl?: string;
+  // Password-reset pages.
+  resetToken?: string;
+  resetError?: string;
+  // RFC 8628 success screen: how long before the tab attempts to close.
+  deviceAutoCloseSeconds?: number;
   // Machine-readable error, surfaced by the error page. `errorCode` doubles as
   // the key into ERROR_COPY; `errorDescription` is the provider-supplied text.
   errorCode?: string;
@@ -349,6 +370,18 @@ export function renderAuthPage(
     APP_NAME: vars.appName ?? "",
     LOGO_URL: vars.logoUrl ?? "",
     LOGO_DARK_URL: vars.logoDarkUrl ?? "",
+    CLIENT_SLUG: vars.clientSlug ?? vars.appSlug ?? "",
+    CLIENT_NAME: vars.clientName ?? "",
+    CLIENT_ICON_URL: vars.clientIconUrl ?? "",
+    LOGOUT_STATE: vars.logoutState ?? "",
+    LOGOUT_HEADING: vars.logoutHeading ?? "",
+    LOGOUT_MESSAGE: vars.logoutMessage ?? "",
+    LOGOUT_NOTICE: vars.logoutNotice ?? "",
+    LOGOUT_CONFIRM_URL:
+      vars.logoutConfirmUrl ?? "/api/auth/oauth2/end-session/confirm",
+    RESET_TOKEN: vars.resetToken ?? "",
+    RESET_ERROR: vars.resetError ?? "",
+    DEVICE_AUTO_CLOSE_SECONDS: vars.deviceAutoCloseSeconds ?? 5,
     ERROR_CODE: vars.errorCode ?? "",
     ERROR_DESCRIPTION: vars.errorDescription ?? "",
     EMAIL: vars.email ?? "",

@@ -49,6 +49,7 @@ export default tseslint.config(
         "audience",
         "authority",
         "auto-declaration",
+        "auto-share",
         "catalogue-app",
         "grant-views",
         "grants",

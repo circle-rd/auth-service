@@ -20,6 +20,7 @@ import { logger } from "./logger.js";
 import { startGatewayInventorySync } from "./services/gateway-inventory-sync.js";
 import { ensureCatalogueApplication } from "./services/resources/catalogue-app.js";
 import { syncBuiltinSchemes } from "./services/resources/scheme-service.js";
+import { ensureGpuSdkClient } from "./services/gpu-clients.js";
 import { startResourceMonitoringRetention } from "./services/resources/usage.js";
 import { startResourceWebhookWorker } from "./services/resources/webhooks.js";
 import { closeRedisClient } from "./services/redis-client.js";
@@ -42,6 +43,9 @@ async function start(): Promise<void> {
   if (config.features.resourceSharing) {
     await syncBuiltinSchemes();
     await ensureCatalogueApplication();
+    if (config.resources.enabledSchemes.includes("gpu")) {
+      await ensureGpuSdkClient();
+    }
   }
   await ensureSigningKey();
   await reconcileTokenAuthMethod();

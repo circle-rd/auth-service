@@ -116,6 +116,10 @@ export async function pseudonymizeUserReferences(
       ),
     );
   await tx
+    .update(resourceUsageRecords)
+    .set({ providerUserId: tombstone })
+    .where(eq(resourceUsageRecords.providerUserId, userId));
+  await tx
     .update(sshSessions)
     .set({ subjectId: tombstone })
     .where(eq(sshSessions.subjectId, userId));

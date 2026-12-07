@@ -4,7 +4,7 @@ All notable changes to auth-service are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-07
 
 ### Fixed
 
@@ -23,6 +23,17 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- **GPU pools (`gpu://<team-slug>`).** A native `gpu` resource scheme with the
+  `gpu` adapter and the `gpu-relay` validator; pools are application-owned by
+  the `catalogue` application, declared and validated by the relay's pool sync,
+  and granted read-only to the team organization and opted-in applications.
+  Team slugs are now immutable so a pool URI cannot drift. New machine routes
+  `POST /api/internal/gateway/gpu/{authorize,attach,pools/sync}` (scopes
+  `gateway:gpu:authorize`, `gateway:gpu:attach`), the `gpu:serve` and
+  `gpu:execute` user scopes, and the `raiversed-sdk` public device-flow client
+  linked to the `raiversed` application. Usage accepts an optional `providerSub`
+  for pooled resources, stored in the new `resource_usage_records.provider_user_id`
+  column. Baseline migration regenerated; existing databases must be recreated.
 - **Owner-facing application display fields and detail endpoint.** The machine
   listing (`GET /api/internal/users/:userId/applications`, scope
   `applications:owned:read`) now returns each application's `icon` and `url`,

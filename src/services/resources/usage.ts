@@ -23,6 +23,7 @@ import {
 import { user as userTable } from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import { logger } from "../../logger.js";
+import { isOrganizationMember } from "./authority.js";
 import { sweepResourceGrantRetention } from "./retention.js";
 import {
   applicationScope,
@@ -108,6 +109,8 @@ export interface RecordUsageInput {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  // The node owner paid for a pooled resource (GPU). Null otherwise.
+  providerSub?: string | null;
   // The personal gateway key that obtained the decision, when there is one.
   gatewayKeyId?: string | null;
 }
@@ -132,6 +135,7 @@ function sameUsageEvent(
     record.subjectId === input.subjectId &&
     record.clientId === input.caller.slug &&
     record.gatewayKeyId === (input.gatewayKeyId ?? null) &&
+    record.providerUserId === (input.providerSub ?? null) &&
     record.uri === input.resourceUri &&
     record.requestId === input.requestId &&
     record.usageSource === input.usageSource &&
@@ -182,6 +186,18 @@ export async function recordUsageEvent(
   if (resource.uri !== input.resourceUri) {
     throw ERR.RES_011("Unknown or mismatched resource");
   }
+  if ((input.providerSub ?? null) !== null && resource.scheme !== "gpu") {
+    throw ERR.RES_023();
+  }
+  if (input.providerSub !== undefined && input.providerSub !== null) {
+    const teamId = resource.metadata?.teamId;
+    if (
+      typeof teamId !== "string" ||
+      !(await isOrganizationMember(input.providerSub, teamId))
+    ) {
+      throw ERR.RES_022();
+    }
+  }
   const access = await evaluateResourceAccess({
     resource,
     subjectId: input.subjectId,
@@ -204,6 +220,7 @@ export async function recordUsageEvent(
       subjectId: input.subjectId,
       clientId: input.caller.slug,
       applicationId: resource.applicationId,
+      providerUserId: input.providerSub ?? null,
       requestId: input.requestId,
       promptTokens: input.promptTokens,
       completionTokens: input.completionTokens,

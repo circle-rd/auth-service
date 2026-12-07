@@ -13,6 +13,9 @@ const MCP_LOCATOR_RE =
 const SSH_LOCATOR_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const EXTERNAL_LOCATOR_RE = /^[A-Za-z0-9._~:@/-]{1,255}$/;
 const FILE_LOCATOR_RE = /^\/[^\0]{1,254}$/;
+// The GPU pool locator is the team slug; team slugs are immutable once the
+// organization exists, so the URI cannot drift from its resource.
+const GPU_LOCATOR_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export interface ParsedResourceUri {
   scheme: string;
@@ -27,6 +30,7 @@ const BUILTIN_ADAPTERS: Readonly<Record<string, ResourceAdapter>> = {
   ssh: "ssh",
   https: "http",
   file: "file",
+  gpu: "gpu",
 };
 
 /**
@@ -130,9 +134,11 @@ export function assertLocator(scheme: string, locator: string): string {
             ? validHttpsLocator(locator)
             : scheme === "file"
               ? FILE_LOCATOR_RE.test(locator)
-              : adapter === "external"
-                ? EXTERNAL_LOCATOR_RE.test(locator)
-                : false;
+              : scheme === "gpu"
+                ? GPU_LOCATOR_RE.test(locator)
+                : adapter === "external"
+                  ? EXTERNAL_LOCATOR_RE.test(locator)
+                  : false;
   if (!valid) throw ERR.RES_005("Invalid resource locator");
   return locator;
 }

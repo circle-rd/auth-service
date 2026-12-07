@@ -438,6 +438,9 @@ services:
       RELAY_LITELLM_API_KEY_FILE: /run/litellm-provisioner/relay-key
       RELAY_CATALOGUE_CLIENT_ID: reverse-relay
       RELAY_CATALOGUE_CLIENT_SECRET_FILE: /run/relay-secrets/catalogue-secret
+      RELAY_GPU_CLIENT_ID: reverse-relay
+      RELAY_GPU_CLIENT_SECRET_FILE: /run/relay-secrets/catalogue-secret
+      RELAY_GPU_SCOPE: gpu:serve
       RELAY_TRUST_FORWARDED_FOR: "true"
       RUST_LOG: ${LOG_LEVEL:-info}
     volumes:

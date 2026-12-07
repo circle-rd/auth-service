@@ -35,6 +35,7 @@ import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
 import { developerApplicationRoutes } from "./routes/developer/applications.js";
 import { mcpRoutes } from "./mcp/routes.js";
 import { gatewayResourceRoutes } from "./routes/gateway-resources.js";
+import { gatewayGpuRoutes } from "./routes/gateway-gpu.js";
 import { appBillingRoutes } from "./routes/app-billing.js";
 import { appConsumptionRoutes } from "./routes/app-consumption.js";
 import { billingPageRoutes } from "./routes/billing-pages.js";
@@ -230,6 +231,11 @@ export async function buildServer(
     });
     if (config.resources.enabledSchemes.includes("ssh")) {
       await fastify.register(gatewaySshRoutes, {
+        prefix: "/api/internal/gateway",
+      });
+    }
+    if (config.resources.enabledSchemes.includes("gpu")) {
+      await fastify.register(gatewayGpuRoutes, {
         prefix: "/api/internal/gateway",
       });
     }

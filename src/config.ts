@@ -222,6 +222,30 @@ const envSchema = z
     // A scheme whose dedicated service/profile is absent stays disabled even
     // when applications enable it.
     RESOURCE_SCHEMES_ENABLED: z.string().default(""),
+    // GPU pools: the relay public URL (the SDK's token audience) and the public
+    // device-flow client the raiversed SDK authenticates with. Both are required
+    // when `gpu` is enabled so a deployment cannot half-configure sharing.
+    GPU_RELAY_URL: z
+      .string()
+      .url()
+      .transform((value) => new URL(value).origin)
+      .optional(),
+    GPU_SDK_CLIENT_ID: z
+      .string()
+      .regex(
+        /^[a-z0-9][a-z0-9_-]{1,62}$/,
+        "must be 2-63 lowercase letters, digits, '_' or '-'",
+      )
+      .default("raiversed-sdk"),
+    // The application the SDK client belongs to: its users are already members
+    // of this application, which is the privacy and grant boundary.
+    GPU_APPLICATION_SLUG: z
+      .string()
+      .regex(
+        /^[a-z0-9][a-z0-9_-]{1,62}$/,
+        "must be 2-63 lowercase letters, digits, '_' or '-'",
+      )
+      .default("raiversed"),
     // Monitoring retention. Startup defaults: 90 days of access events and
     // 400 days of usage records, purged in batches by the sweeper.
     RESOURCE_ACCESS_EVENT_RETENTION_DAYS: z.coerce
@@ -435,6 +459,31 @@ const envSchema = z
         message: "is required when OAUTH_DEVICE_GRANT_ENABLED is on",
       });
     }
+    const enabledSchemes = data.RESOURCE_SCHEMES_ENABLED.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    if (enabledSchemes.includes("gpu") && !data.RESOURCE_SHARING_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESOURCE_SCHEMES_ENABLED"],
+        message: "the gpu scheme requires RESOURCE_SHARING_ENABLED",
+      });
+    }
+    if (enabledSchemes.includes("gpu") && !data.GPU_RELAY_URL) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["GPU_RELAY_URL"],
+        message: "is required when the gpu scheme is enabled",
+      });
+    }
+    if (enabledSchemes.includes("gpu") && !data.OAUTH_DEVICE_GRANT_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["OAUTH_DEVICE_GRANT_ENABLED"],
+        message:
+          "the gpu scheme requires OAUTH_DEVICE_GRANT_ENABLED so the SDK can sign in",
+      });
+    }
     if (data.TRUST_PROXY_HOPS !== undefined) {
       ctx.addIssue({
         code: "custom",
@@ -590,6 +639,11 @@ export const config = {
     grantRetentionDays: parsed.data.RESOURCE_GRANT_RETENTION_DAYS,
     retentionSweepHours: parsed.data.RESOURCE_RETENTION_SWEEP_HOURS,
     decisionTtlSeconds: parsed.data.GATEWAY_DECISION_TTL_S,
+  },
+  gpu: {
+    relayUrl: parsed.data.GPU_RELAY_URL,
+    sdkClientId: parsed.data.GPU_SDK_CLIENT_ID,
+    applicationSlug: parsed.data.GPU_APPLICATION_SLUG,
   },
   personalGatewayKeys: {
     enabled: parsed.data.PERSONAL_GATEWAY_KEYS_ENABLED,

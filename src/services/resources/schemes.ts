@@ -84,6 +84,16 @@ export const BUILTIN_SCHEMES = [
     validatorClientId: "file-service",
     permissions: ["read", "write"],
   },
+  {
+    scheme: "gpu",
+    adapter: "gpu",
+    displayName: "GPU pool",
+    description: "The GPUs a team shares through the reverse relay.",
+    icon: "cpu",
+    environmentFlag: "RESOURCE_SCHEMES_ENABLED",
+    validatorClientId: "gpu-relay",
+    permissions: ["read"],
+  },
 ] as const satisfies readonly BuiltinScheme[];
 
 export const BUILTIN_SCHEME_NAMES: ReadonlySet<string> = new Set(

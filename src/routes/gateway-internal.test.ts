@@ -47,6 +47,7 @@ vi.mock("../services/oauth-tokens.js", () => ({
 }));
 vi.mock("../services/resources/application-scope.js", () => ({
   loadSharingApplicationBySlug: mockLoadApp,
+  loadSharingApplicationForClient: mockLoadApp,
 }));
 vi.mock("../services/gateway-model-facts.js", () => ({
   applyGatewayModelFacts: mockApplyFacts,
@@ -150,11 +151,19 @@ describe("model facts receiver", () => {
 
 describe("gateway entitlements by token introspection", () => {
   it("derives the user and application from the token, not from the caller", async () => {
+    mockVerifyBearer.mockResolvedValueOnce({
+      clientId: "sdk-client",
+      userId: "user_abc",
+      audiences: ["https://llm.example"],
+      scopes: ["gpu:execute"],
+      expiresAt: null,
+    });
     const res = await introspect();
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       subjectId: "user_abc",
-      clientId: "consumer-app",
+      // The LiteLLM hook compares this with the token's azp.
+      clientId: "sdk-client",
       models: ["gpt-x"],
     });
     expect(mockRequireMachineScope).toHaveBeenCalledWith(

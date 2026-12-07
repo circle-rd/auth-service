@@ -296,40 +296,52 @@ from: foo@bar
   });
 });
 
-describe("application email sets", () => {
+const applicationEmailSets = (() => {
   const root = fileURLToPath(new URL("../../templates", import.meta.url));
-  const vars = {
-    appName: "Acme",
-    appSlug: "acme",
-    authUrl: "https://auth.example.com",
-    supportEmail: "support@example.com",
-    logoUrl: "",
-    hasLogo: false,
-    logoCid: "",
-    url: "https://auth.example.com/action",
-    email: "user@example.com",
-    newEmail: "new@example.com",
-    otp: "123456",
-    expiresInHours: 24,
-    expiresInMinutes: 10,
-    inviterName: "Ada",
-    organizationName: "Acme Org",
-    orgName: "Acme Org",
-    domain: "example.com",
-    role: "member",
-    ownerAppName: "Acme",
-    resourceName: "Project",
-    planName: "Pro",
-    amount: "$10",
-    reason: "card_declined",
-    type: "invitation",
-  };
-
+  const cases: Array<{ app: string; file: string }> = [];
   for (const app of ["raiversed", "gine", "vandal-app", "mcp-central"]) {
     const dir = join(root, app, "emails");
     if (!existsSync(dir)) continue;
     for (const file of readdirSync(dir)) {
-      if (!file.endsWith(".eml")) continue;
+      if (file.endsWith(".eml")) cases.push({ app, file });
+    }
+  }
+  return { root, cases };
+})();
+
+// Per-app template sets are gitignored (local branding only); skip when absent (e.g. CI).
+describe.skipIf(applicationEmailSets.cases.length === 0)(
+  "application email sets",
+  () => {
+    const root = applicationEmailSets.root;
+    const vars = {
+      appName: "Acme",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      supportEmail: "support@example.com",
+      logoUrl: "",
+      hasLogo: false,
+      logoCid: "",
+      url: "https://auth.example.com/action",
+      email: "user@example.com",
+      newEmail: "new@example.com",
+      otp: "123456",
+      expiresInHours: 24,
+      expiresInMinutes: 10,
+      inviterName: "Ada",
+      organizationName: "Acme Org",
+      orgName: "Acme Org",
+      domain: "example.com",
+      role: "member",
+      ownerAppName: "Acme",
+      resourceName: "Project",
+      planName: "Pro",
+      amount: "$10",
+      reason: "card_declined",
+      type: "invitation",
+    };
+
+    for (const { app, file } of applicationEmailSets.cases) {
       it(`renders ${app}/${file}`, () => {
         const out = renderEmail(file.slice(0, -4), vars, app, root);
         expect(out.subject.length).toBeGreaterThan(0);
@@ -337,5 +349,5 @@ describe("application email sets", () => {
         expect(out.text.length).toBeGreaterThan(20);
       });
     }
-  }
-});
+  },
+);

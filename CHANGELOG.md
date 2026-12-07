@@ -23,6 +23,13 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- **Owner-facing application display fields and detail endpoint.** The machine
+  listing (`GET /api/internal/users/:userId/applications`, scope
+  `applications:owned:read`) now returns each application's `icon` and `url`,
+  and a matching detail route
+  (`GET /api/internal/users/:userId/applications/:applicationId`) returns one
+  owned application's editable fields without secrets. The portal uses both to
+  render real application icons and domains. No database change.
 - **Complete server-rendered auth journey.** `logout` (RP-initiated logout),
   `consent`, `forgot-password` and `reset-password` now use the per-application
   template mechanism, and passkey MFA stays inside `/two-factor` instead of

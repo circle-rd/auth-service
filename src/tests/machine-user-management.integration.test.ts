@@ -152,11 +152,13 @@ async function machineToken(
 async function createDeveloperApp(
   developer: Account,
   slug: string,
+  extra: Record<string, unknown> = {},
 ): Promise<Reply> {
   return call("POST", "/api/developer/applications", developer, {
     name: slug,
     slug,
     isPublic: false,
+    ...extra,
   });
 }
 
@@ -456,7 +458,10 @@ describe("application state", () => {
     const token = await machineToken(client, "applications:mode:write");
     const readToken = await machineToken(client, "applications:owned:read");
     const limitsToken = await machineToken(client, "users:limits:manage");
-    const created = await createDeveloperApp(developer, "dev-app");
+    const created = await createDeveloperApp(developer, "dev-app", {
+      url: "https://dev-app.example.com",
+      icon: "https://dev-app.example.com/icon.svg",
+    });
     expect(created.status).toBe(201);
     const appId = created.body.application.id as string;
     return { superadmin, developer, token, readToken, limitsToken, appId };
@@ -475,6 +480,8 @@ describe("application state", () => {
     expect(res.body.applications).toEqual([
       expect.objectContaining({
         slug: "dev-app",
+        icon: "https://dev-app.example.com/icon.svg",
+        url: "https://dev-app.example.com",
         demoMode: true,
         isActive: true,
         suspended: false,
@@ -618,5 +625,91 @@ describe("application state", () => {
       reason: "nothing",
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("owned application detail", () => {
+  async function setup() {
+    const superadmin = await signInAs("root@example.com", "superadmin");
+    const developer = await signInAs("dev@example.com", "developer");
+    const client = await boardingClient(superadmin);
+    const readToken = await machineToken(client, "applications:owned:read");
+    const created = await createDeveloperApp(developer, "detail-app", {
+      name: "Detail app",
+      description: "Customer relations for the team.",
+      url: "https://detail.example.com",
+      icon: "https://detail.example.com/icon.svg",
+      allowRegister: true,
+      isMfaRequired: true,
+      resourceSharingEnabled: true,
+    });
+    expect(created.status).toBe(201);
+    const appId = created.body.application.id as string;
+    return { superadmin, developer, readToken, appId };
+  }
+
+  const detail = (userId: string, appId: string) =>
+    `/api/internal/users/${userId}/applications/${appId}`;
+
+  it("returns the owner-facing detail without secrets", async () => {
+    const { developer, readToken, appId } = await setup();
+    const res = await call("GET", detail(developer.userId, appId), {
+      token: readToken,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.application).toMatchObject({
+      id: appId,
+      slug: "detail-app",
+      name: "Detail app",
+      description: "Customer relations for the team.",
+      url: "https://detail.example.com",
+      icon: "https://detail.example.com/icon.svg",
+      demoMode: true,
+      isActive: true,
+      isPublic: false,
+      isInternal: false,
+      allowRegister: true,
+      isMfaRequired: true,
+      skipConsent: false,
+      billingMode: "none",
+      resourceSharingEnabled: true,
+      teamsEnabled: false,
+      autoShareRelayModels: false,
+      suspended: false,
+    });
+    expect(res.body.application.createdAt).toBeTypeOf("string");
+    expect(res.body.application.updatedAt).toBeTypeOf("string");
+    expect(res.body.application).not.toHaveProperty("resourceWebhookSecret");
+    expect(res.body.application).not.toHaveProperty("clientSecret");
+  });
+
+  it("hides applications the user does not own", async () => {
+    const { readToken, appId } = await setup();
+    const other = await signInAs("other@example.com", "developer");
+    const res = await call("GET", detail(other.userId, appId), {
+      token: readToken,
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe("APP_002");
+  });
+
+  it("answers 404 for an unknown application", async () => {
+    const { developer, readToken } = await setup();
+    const res = await call(
+      "GET",
+      detail(developer.userId, "00000000-0000-4000-8000-000000000000"),
+      { token: readToken },
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("requires the owned-applications scope", async () => {
+    const { superadmin, developer, appId } = await setup();
+    const client = await createMachineClient(superadmin, "other-client", [
+      "applications:mode:write",
+    ]);
+    const token = await machineToken(client, "applications:mode:write");
+    const res = await call("GET", detail(developer.userId, appId), { token });
+    expect(res.status).toBe(403);
   });
 });

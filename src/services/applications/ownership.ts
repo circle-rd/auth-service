@@ -79,6 +79,8 @@ export interface OwnedApplicationSummary {
   id: string;
   slug: string;
   name: string;
+  icon: string | null;
+  url: string | null;
   demoMode: boolean;
   isActive: boolean;
   suspended: boolean;
@@ -94,6 +96,8 @@ export async function listOwnedApplicationSummaries(
       id: applications.id,
       slug: applications.slug,
       name: applications.name,
+      icon: applications.icon,
+      url: applications.url,
       demoMode: applications.demoMode,
       isActive: applications.isActive,
       suspendedAt: applications.suspendedAt,
@@ -105,6 +109,67 @@ export async function listOwnedApplicationSummaries(
     ...row,
     suspended: suspendedAt !== null,
   }));
+}
+
+/** The owner-facing detail of one application: display fields, no secrets. */
+export interface OwnedApplicationDetail {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  url: string | null;
+  icon: string | null;
+  demoMode: boolean;
+  isActive: boolean;
+  isPublic: boolean;
+  isInternal: boolean;
+  allowRegister: boolean;
+  isMfaRequired: boolean;
+  skipConsent: boolean;
+  billingMode: string;
+  resourceSharingEnabled: boolean;
+  teamsEnabled: boolean;
+  autoShareRelayModels: boolean;
+  suspended: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export async function findOwnedApplicationDetail(
+  userId: string,
+  applicationId: string,
+): Promise<OwnedApplicationDetail | null> {
+  const ids = await ownedApplicationIds(userId);
+  if (!ids.includes(applicationId)) return null;
+  const [row] = await db
+    .select({
+      id: applications.id,
+      slug: applications.slug,
+      name: applications.name,
+      description: applications.description,
+      url: applications.url,
+      icon: applications.icon,
+      demoMode: applications.demoMode,
+      isActive: applications.isActive,
+      isPublic: applications.isPublic,
+      isInternal: applications.isInternal,
+      allowRegister: applications.allowRegister,
+      isMfaRequired: applications.isMfaRequired,
+      skipConsent: applications.skipConsent,
+      billingMode: applications.billingMode,
+      resourceSharingEnabled: applications.resourceSharingEnabled,
+      teamsEnabled: applications.teamsEnabled,
+      autoShareRelayModels: applications.autoShareRelayModels,
+      suspendedAt: applications.suspendedAt,
+      createdAt: applications.createdAt,
+      updatedAt: applications.updatedAt,
+    })
+    .from(applications)
+    .where(eq(applications.id, applicationId))
+    .limit(1);
+  if (row === undefined) return null;
+  const { suspendedAt, ...rest } = row;
+  return { ...rest, suspended: suspendedAt !== null };
 }
 
 export async function listAccessibleApplications(

@@ -6,7 +6,10 @@ import { db } from "../db/index.js";
 import { user as userTable } from "../db/auth-schema.js";
 import { applications } from "../db/schema.js";
 import { ERR } from "../errors.js";
-import { listOwnedApplicationSummaries } from "../services/applications/ownership.js";
+import {
+  findOwnedApplicationDetail,
+  listOwnedApplicationSummaries,
+} from "../services/applications/ownership.js";
 import { countOwnedDemoApplications } from "../services/applications/ownership.js";
 import { requireMachineApplication } from "../services/machine-auth.js";
 import { recordMachineAction } from "../services/machine-actions.js";
@@ -21,6 +24,9 @@ import { ADMIN_ROOM, publishEvent, userRoom } from "../services/event-bus.js";
 import { getDemoAppLimit, setDemoAppLimit } from "../services/user-limits.js";
 
 const userParamsSchema = z.object({ userId: z.string().min(1).max(64) });
+const ownedAppParamsSchema = userParamsSchema.extend({
+  applicationId: z.string().uuid(),
+});
 const reasonSchema = z.string().trim().min(1).max(200);
 const roleBodySchema = z.object({
   role: z.string().min(1).max(32),
@@ -218,5 +224,17 @@ export async function internalUserRoutes(
     await reply.send({
       applications: await listOwnedApplicationSummaries(userId),
     });
+  });
+
+  // GET /api/internal/users/:userId/applications/:applicationId
+  fastify.get("/:userId/applications/:applicationId", async (req, reply) => {
+    await requireMachineApplication(
+      req.headers.authorization,
+      "applications:owned:read",
+    );
+    const { userId, applicationId } = ownedAppParamsSchema.parse(req.params);
+    const application = await findOwnedApplicationDetail(userId, applicationId);
+    if (application === null) throw ERR.APP_002();
+    await reply.send({ application });
   });
 }

@@ -742,7 +742,7 @@ CREATE TABLE "resource_schemes" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "resource_schemes_format_check" CHECK ("resource_schemes"."scheme" ~ '^[a-z][a-z0-9]{0,49}$'),
 	CONSTRAINT "resource_schemes_source_check" CHECK ("resource_schemes"."source" IN ('builtin', 'application')),
-	CONSTRAINT "resource_schemes_adapter_check" CHECK ("resource_schemes"."adapter" IN ('litellm', 'ssh', 'http', 'file', 'external')),
+	CONSTRAINT "resource_schemes_adapter_check" CHECK ("resource_schemes"."adapter" IN ('litellm', 'ssh', 'http', 'file', 'external', 'gpu')),
 	CONSTRAINT "resource_schemes_owner_check" CHECK (("resource_schemes"."owner_type" = 'platform' AND "resource_schemes"."owner_id" IS NULL)
         OR ("resource_schemes"."owner_type" = 'application' AND "resource_schemes"."owner_id" IS NOT NULL)),
 	CONSTRAINT "resource_schemes_status_check" CHECK ("resource_schemes"."status" IN ('active', 'disabled')),
@@ -759,6 +759,7 @@ CREATE TABLE "resource_usage_records" (
 	"owner_id" text NOT NULL,
 	"subject_type" text,
 	"subject_id" text,
+	"provider_user_id" text,
 	"client_id" text NOT NULL,
 	"application_id" uuid,
 	"gateway_key_id" uuid,
@@ -1101,6 +1102,7 @@ CREATE UNIQUE INDEX "resource_usage_records_event_idx" ON "resource_usage_record
 CREATE INDEX "resource_usage_records_owner_occurred_idx" ON "resource_usage_records" USING btree ("owner_type","owner_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "resource_usage_records_application_occurred_idx" ON "resource_usage_records" USING btree ("application_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "resource_usage_records_subject_occurred_idx" ON "resource_usage_records" USING btree ("subject_id","occurred_at");--> statement-breakpoint
+CREATE INDEX "resource_usage_records_provider_occurred_idx" ON "resource_usage_records" USING btree ("provider_user_id","occurred_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "resource_webhook_deliveries_event_idx" ON "resource_webhook_deliveries" USING btree ("application_id","event_id");--> statement-breakpoint
 CREATE INDEX "resource_webhook_deliveries_pending_idx" ON "resource_webhook_deliveries" USING btree ("status","next_attempt_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "resources_uri_idx" ON "resources" USING btree ("uri");--> statement-breakpoint

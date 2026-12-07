@@ -1010,6 +1010,24 @@ export const auth = betterAuth({
       // routes calling `auth.api.*`). One announcement per completed write; the
       // organization, its members and its invitations are the same admin screen.
       organizationHooks: {
+        // A team slug is a GPU pool identifier (`gpu://<slug>`); changing it
+        // would orphan the declared resource, so it is immutable once created.
+        beforeUpdateOrganization: async ({ organization: patch, member }) => {
+          if (patch.slug === undefined) return;
+          const [current] = await db
+            .select({
+              team: authSchema.organization.team,
+              slug: authSchema.organization.slug,
+            })
+            .from(authSchema.organization)
+            .where(eq(authSchema.organization.id, member.organizationId))
+            .limit(1);
+          if (current?.team && patch.slug !== current.slug) {
+            throw new APIError("FORBIDDEN", {
+              message: "A team slug is immutable",
+            });
+          }
+        },
         afterCreateOrganization: async ({ organization }) =>
           publishEvent("organization.changed", [
             ADMIN_ROOM,

@@ -11,7 +11,7 @@ import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.
 import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
 import { modelFactsBodySchema } from "../services/model-facts.js";
 import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
-import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
+import { loadSharingApplicationForClient } from "../services/resources/application-scope.js";
 import { signDecision } from "../services/resources/decision-token.js";
 import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 
@@ -56,7 +56,9 @@ export async function gatewayInternalRoutes(
       if (verified.userId === null) {
         throw ERR.AUTH_011("A user-bound access token is required");
       }
-      const application = await loadSharingApplicationBySlug(verified.clientId);
+      const application = await loadSharingApplicationForClient(
+        verified.clientId,
+      );
       if (!application) {
         throw ERR.AUTH_011(
           "The token was not issued to an application with resource sharing",

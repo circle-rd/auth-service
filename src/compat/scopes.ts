@@ -47,6 +47,10 @@ export const NATIVE_SCOPES = [
   ORGANIZATION_SELF_SCOPE,
   // Authorises opening a reverse tunnel to the relay (reverse-agent).
   "tunnel:serve",
+  // Authorises a GPU node to join a team pool (reverse-gpu).
+  "gpu:serve",
+  // Authorises running a decorated function on a team pool (raiversed SDK).
+  "gpu:execute",
   // Injects org_id (activeOrganizationId) in the access token. Clients that
   // need org-scoped data request it with `resource=<audience>` to get a JWT.
   "org",

@@ -47,6 +47,7 @@ vi.mock("../services/oauth-tokens.js", () => ({
 }));
 vi.mock("../services/resources/application-scope.js", () => ({
   loadSharingApplicationBySlug: mockLoadApp,
+  loadSharingApplicationForClient: mockLoadApp,
 }));
 vi.mock("../services/gateway-model-facts.js", () => ({
   applyGatewayModelFacts: mockApplyFacts,

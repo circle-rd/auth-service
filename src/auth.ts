@@ -29,7 +29,7 @@ import { trustedOrigins } from "./runtime-config.js";
 import { logger } from "./logger.js";
 import { loadApplicationForClient } from "./services/client-application.js";
 import {
-  userHasAppAccessForClient,
+  userHasAppAccess,
   assignDefaultRoleIfNeeded,
 } from "./services/claims.js";
 import { getCompatUserClaims } from "./compat/claims.js";
@@ -299,7 +299,7 @@ async function enforceApplicationAccessGuard(
     });
   }
 
-  const hasAccess = await userHasAppAccessForClient(user.id, clientId);
+  const hasAccess = await userHasAppAccess(user.id, app.id);
   if (!hasAccess) {
     // Distinguish "never had access" from "explicitly revoked" (isActive: false).
     // A revoked row must not be re-activated by auto-provisioning.

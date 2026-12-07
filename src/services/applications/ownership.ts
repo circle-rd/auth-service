@@ -1,5 +1,4 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { loadApplicationForClient } from "../client-application.js";
 import { db } from "../../db/index.js";
 import type { DbExecutor } from "../credential-user.js";
 import {
@@ -191,7 +190,14 @@ export async function listAccessibleApplications(
 export async function findApplicationByClientId(
   clientId: string,
 ): Promise<typeof applications.$inferSelect> {
-  const app = await loadApplicationForClient(clientId);
+  // MCP callers serialize `app.slug` as the client id, so this lookup keeps
+  // the slug invariant: linked clients whose application has a different slug
+  // are not resolvable here.
+  const [app] = await db
+    .select()
+    .from(applications)
+    .where(eq(applications.slug, clientId))
+    .limit(1);
   if (!app) throw ERR.APP_002();
   return app;
 }

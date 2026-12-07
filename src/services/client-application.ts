@@ -17,13 +17,16 @@ export async function loadApplicationForClient(
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))
     .limit(1);
-  const applicationId = linkedApplicationId(client?.metadata);
-  if (applicationId) {
-    // A broken link must not fall back to another application with the same slug.
+  const link = linkedApplicationId(client?.metadata);
+  if (link.kind === "broken") {
+    // A malformed link must not fall back to another application with the same slug.
+    return null;
+  }
+  if (link.kind === "linked") {
     const [linked] = await db
       .select()
       .from(applications)
-      .where(eq(applications.id, applicationId))
+      .where(eq(applications.id, link.applicationId))
       .limit(1);
     return linked ?? null;
   }
@@ -35,8 +38,19 @@ export async function loadApplicationForClient(
   return bySlug ?? null;
 }
 
-function linkedApplicationId(metadata: unknown): string | null {
-  if (typeof metadata !== "object" || metadata === null) return null;
+type ClientLink =
+  | { kind: "none" }
+  | { kind: "linked"; applicationId: string }
+  | { kind: "broken" };
+
+function linkedApplicationId(metadata: unknown): ClientLink {
+  if (typeof metadata !== "object" || metadata === null)
+    return { kind: "none" };
+  if (!("applicationId" in metadata)) return { kind: "none" };
   const value = (metadata as Record<string, unknown>).applicationId;
-  return typeof value === "string" ? value : null;
+  if (typeof value === "string" && value.length > 0) {
+    return { kind: "linked", applicationId: value };
+  }
+  // The link key is present but unusable: fail closed.
+  return { kind: "broken" };
 }

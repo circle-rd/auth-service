@@ -249,20 +249,6 @@ export async function userHasAppAccess(
 }
 
 /**
- * Verify a user has active access to the application behind an OAuth client id.
- * The client may be linked to an application whose slug differs from the
- * client id (see loadApplicationForClient).
- */
-export async function userHasAppAccessForClient(
-  userId: string,
-  clientId: string,
-): Promise<boolean> {
-  const app = await loadApplicationForClient(clientId);
-  if (!app) return false;
-  return userHasAppAccess(userId, app.id);
-}
-
-/**
  * Assigns the application's default role to a user if:
  *  - the app has a role marked as isDefault = true
  *  - the user does not already have any role for that app

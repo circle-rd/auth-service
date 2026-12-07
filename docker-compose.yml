@@ -268,14 +268,12 @@ services:
     environment:
       LITELLM_URL: http://litellm:4000
       LITELLM_STATE_FILE: /config/secrets.env
-      RELAY_SECRET_FILE: /relay-secrets/catalogue-secret
       LITELLM_INVENTORY_KEY_FILE: /run/litellm-provisioner/inventory-key
       # Read by the reverse-relay container, which mounts the same volume.
       LITELLM_RELAY_KEY_FILE: /run/litellm-provisioner/relay-key
     volumes:
       - litellm_config:/config:ro
       - litellm_provisioner:/run/litellm-provisioner
-      - relay_secrets:/relay-secrets
     depends_on:
       litellm:
         condition: service_healthy

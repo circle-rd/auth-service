@@ -278,6 +278,22 @@ export interface UserActivity {
     totalTokens: number;
     costUsd: string;
   };
+  /**
+   * Gross usage other consumers generated on resources this user provided (the
+   * GPU node owner), across every scheme. It is the amount the provider is owed.
+   */
+  provided: {
+    calls: number;
+    series: { date: string; calls: number; costUsd: string }[];
+    topResources: {
+      uri: string;
+      scheme: string;
+      calls: number;
+      costUsd: string;
+    }[];
+    totalTokens: number;
+    costUsd: string;
+  };
 }
 
 /**
@@ -336,6 +352,12 @@ async function queryUserActivity(
     gte(resourceUsageRecords.occurredAt, since),
     lte(resourceUsageRecords.occurredAt, until),
   );
+  // A pooled resource (GPU) pays the provider, not its owning application.
+  const providedWhere = and(
+    eq(resourceUsageRecords.providerUserId, userId),
+    gte(resourceUsageRecords.occurredAt, since),
+    lte(resourceUsageRecords.occurredAt, until),
+  );
   const usageDay = sql<string>`to_char(date_trunc('day', ${resourceUsageRecords.occurredAt} AT TIME ZONE 'UTC'), 'YYYY-MM-DD')`;
   const accessDay = sql<string>`to_char(date_trunc('day', ${resourceAccessEvents.occurredAt} AT TIME ZONE 'UTC'), 'YYYY-MM-DD')`;
 
@@ -347,6 +369,9 @@ async function queryUserActivity(
     usedSeries,
     usedResources,
     usedTotals,
+    providedSeries,
+    providedResources,
+    providedTotals,
   ] = await Promise.all([
     db
       .select({ day: usageDay, calls: count() })
@@ -399,6 +424,35 @@ async function queryUserActivity(
       })
       .from(resourceUsageRecords)
       .where(usedWhere),
+    db
+      .select({
+        day: usageDay,
+        calls: count(),
+        cost: sql<string>`coalesce(sum(${resourceUsageRecords.costUsd}), 0)`,
+      })
+      .from(resourceUsageRecords)
+      .where(providedWhere)
+      .groupBy(usageDay),
+    db
+      .select({
+        uri: resourceUsageRecords.uri,
+        scheme: resourceUsageRecords.scheme,
+        calls: count(),
+        cost: sql<string>`coalesce(sum(${resourceUsageRecords.costUsd}), 0)`,
+      })
+      .from(resourceUsageRecords)
+      .where(providedWhere)
+      .groupBy(resourceUsageRecords.uri, resourceUsageRecords.scheme)
+      .orderBy(desc(count()), resourceUsageRecords.uri)
+      .limit(5),
+    db
+      .select({
+        tokens: sql<string>`coalesce(sum(${resourceUsageRecords.totalTokens}), 0)`,
+        calls: count(),
+        cost: sql<string>`coalesce(sum(${resourceUsageRecords.costUsd}), 0)`,
+      })
+      .from(resourceUsageRecords)
+      .where(providedWhere),
   ]);
 
   const sharedByDay = new Map<string, { allow: number; deny: number }>();
@@ -421,6 +475,15 @@ async function queryUserActivity(
     0,
     anchor,
   ).map((p) => ({ date: p.date, calls: p.value }));
+  const providedDaily = denseDailySeries(
+    providedSeries.map((r) => ({
+      day: r.day,
+      value: { calls: r.calls, costUsd: String(r.cost) },
+    })),
+    days,
+    { calls: 0, costUsd: "0" },
+    anchor,
+  ).map((p) => ({ date: p.date, ...p.value }));
 
   return {
     range: window.label,
@@ -440,6 +503,18 @@ async function queryUserActivity(
       topResources: usedResources,
       totalTokens: Number(usedTotals[0]?.tokens ?? 0),
       costUsd: String(usedTotals[0]?.cost ?? "0"),
+    },
+    provided: {
+      calls: providedDaily.reduce((acc, p) => acc + p.calls, 0),
+      series: providedDaily,
+      topResources: providedResources.map((resource) => ({
+        uri: resource.uri,
+        scheme: resource.scheme,
+        calls: resource.calls,
+        costUsd: String(resource.cost),
+      })),
+      totalTokens: Number(providedTotals[0]?.tokens ?? 0),
+      costUsd: String(providedTotals[0]?.cost ?? "0"),
     },
   };
 }

@@ -30,7 +30,15 @@ export const WALLET_SCOPES = [
 
 /** Confidential machine application reverse-relay uses to announce model changes. */
 export const RELAY_CLIENT_SLUG = "reverse-relay";
-export const RELAY_SCOPES = ["gateway:inventory:sync"];
+// The same relay terminates GPU tunnels and bills GPU jobs, so it also needs the
+// GPU decision routes and the wallet.
+export const RELAY_SCOPES = [
+  "gateway:inventory:sync",
+  "gateway:gpu:authorize",
+  "gateway:gpu:attach",
+  "wallet:read",
+  "wallet:debit",
+];
 
 export type ScriptEnv = z.infer<typeof scriptEnvSchema> & {
   authUrl: string;

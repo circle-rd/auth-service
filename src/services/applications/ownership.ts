@@ -1,4 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
+import { loadApplicationForClient } from "../client-application.js";
 import { db } from "../../db/index.js";
 import type { DbExecutor } from "../credential-user.js";
 import {
@@ -190,11 +191,7 @@ export async function listAccessibleApplications(
 export async function findApplicationByClientId(
   clientId: string,
 ): Promise<typeof applications.$inferSelect> {
-  const [app] = await db
-    .select()
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
+  const app = await loadApplicationForClient(clientId);
   if (!app) throw ERR.APP_002();
   return app;
 }

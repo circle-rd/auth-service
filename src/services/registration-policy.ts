@@ -1,7 +1,5 @@
-import { eq } from "drizzle-orm";
-import { db } from "../db/index.js";
-import { applications } from "../db/schema.js";
 import { config } from "../config.js";
+import { loadApplicationForClient } from "./client-application.js";
 
 /** The `client_id` an OAuth or confirmation callback carries, if any. */
 export function clientIdOf(callbackURL: unknown): string | null {
@@ -39,10 +37,6 @@ export async function registrationOpenFor(
 ): Promise<boolean> {
   const clientId = clientIdOf(callbackURL);
   if (!clientId) return false;
-  const [app] = await db
-    .select({ allowRegister: applications.allowRegister })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
+  const app = await loadApplicationForClient(clientId);
   return app?.allowRegister === true;
 }

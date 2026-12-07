@@ -2,10 +2,10 @@ import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { oauthClient } from "../db/auth-schema.js";
-import { applications } from "../db/schema.js";
 import { ERR } from "../errors.js";
 import type { MachineScope } from "./machine-scopes.js";
 import { verifyBearerAccessToken } from "./oauth-tokens.js";
+import { loadApplicationForClient } from "./client-application.js";
 
 /**
  * Authorize a machine-to-machine call: a valid `client_credentials` token
@@ -51,21 +51,16 @@ export async function requireMachineScope(
 }
 
 /**
- * Authorize a machine call made on behalf of one application. The client id of
- * a client_credentials token is the application slug, so the caller can only
- * ever act for its own application: no route accepts an application id from
- * the request.
+ * Authorize a machine call made on behalf of one application. The caller can
+ * only ever act for the application behind its client: no route accepts an
+ * application id from the request.
  */
 export async function requireMachineApplication(
   authorization: string | undefined,
   scope: MachineScope,
 ): Promise<{ applicationId: string; clientId: string }> {
   const { clientId } = await requireMachineScope(authorization, scope);
-  const [app] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
+  const app = await loadApplicationForClient(clientId);
   if (!app) throw ERR.APP_002();
   return { applicationId: app.id, clientId };
 }

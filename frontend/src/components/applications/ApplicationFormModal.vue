@@ -3,6 +3,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createApplication, detectFavicon, listApplications, updateApplication } from '@/api/applications';
 import { getServicesConfig } from '@/api/services';
+import { useAppBranding } from '@/composables/useAppBranding';
 import type { Application, ServicesConfig } from '@/types';
 import { useToast } from '@/composables/useToast';
 import BaseButton from '@/components/ui/BaseButton.vue';
@@ -11,7 +12,8 @@ import StepGeneral from './form/StepGeneral.vue';
 import StepOptions from './form/StepOptions.vue';
 import StepAuthorization from './form/StepAuthorization.vue';
 import StepAdvanced from './form/StepAdvanced.vue';
-import { WALLET_SCOPE } from './form/scopes';
+import { TEAMS_SCOPE, WALLET_SCOPE, withManagedScope } from './form/scopes';
+import { RESOURCE_SELF_SCOPE } from './form/state';
 import {
   ALL_PROVIDERS,
   emptyApplicationForm,
@@ -33,6 +35,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const toast = useToast();
+const { resourceSharing } = useAppBranding();
 const loading = ref(false);
 const services = ref<ServicesConfig | null>(null);
 
@@ -285,11 +288,20 @@ async function submit() {
       url: form.value.url || undefined,
       icon: form.value.icon || undefined,
       isActive: form.value.isActive,
+      isInternal: form.value.isInternal,
       skipConsent: form.value.skipConsent,
       isMfaRequired: form.value.isMfaRequired,
       allowRegister: form.value.allowRegister,
       billingMode: form.value.billingDelegated ? ('delegated' as const) : ('none' as const),
-      allowedScopes: form.value.allowedScopes,
+      resourceSharingEnabled: form.value.resourceSharingEnabled,
+      resourceWebhookUrl: form.value.resourceWebhookUrl || null,
+      teamsEnabled: form.value.teamsEnabled,
+      autoShareRelayModels: form.value.resourceSharingEnabled && form.value.autoShareRelayModels,
+      allowedScopes: withManagedScope(
+        withManagedScope(form.value.allowedScopes, RESOURCE_SELF_SCOPE, form.value.resourceSharingEnabled),
+        TEAMS_SCOPE,
+        form.value.teamsEnabled,
+      ),
       redirectUris: form.value.redirectUris.filter(Boolean),
       allowedResources: form.value.allowedResources.filter(Boolean),
       enabledSocialProviders: form.value.enabledSocialProviders,
@@ -414,14 +426,20 @@ function onEnter() {
         :form="form"
         :is-edit="isEdit"
         :litellm-available="litellmAvailable"
+        :resource-sharing-available="resourceSharing"
       />
       <StepAuthorization
         v-else-if="step === STEP_AUTHORIZATION"
         :form="form"
-        :hidden-resources="hiddenResources"
-        :is-system="props.application?.isSystem ?? false"
+        :available-providers="availableProviders"
       />
-      <StepAdvanced v-else :form="form" :available-providers="availableProviders" />
+      <StepAdvanced
+        v-else
+        :form="form"
+        :webhook-secret="application?.resourceWebhookSecret ?? null"
+        :is-system="props.application?.isSystem ?? false"
+        :hidden-resources="hiddenResources"
+      />
     </form>
 
     <template #footer>

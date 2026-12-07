@@ -24,6 +24,10 @@ import { and, count, desc, eq, inArray, like, max, or, sql } from "drizzle-orm";
 import { ERR } from "../../errors.js";
 import { auth } from "../../auth.js";
 import { isMailConfigured } from "../../services/mail/index.js";
+import {
+  mutateUserAndRefreshSnapshots,
+  refreshUserSessionSnapshots,
+} from "../../services/session-snapshot.js";
 import { revokeUserSessionsAndTokens } from "../../services/session-revocation.js";
 import {
   getActorUserId,
@@ -32,7 +36,11 @@ import {
 } from "../../middleware.js";
 import { importUsers, importUsersSchema } from "../../services/user-import.js";
 import { canAdminTargetUser, canManageRole } from "../../services/roles.js";
-import { publishEvent } from "../../services/event-bus.js";
+import {
+  ADMIN_ROOM,
+  publishEvent,
+  userRoom,
+} from "../../services/event-bus.js";
 import { reconcileMfaFlag } from "../../services/mfa.js";
 import { acquireUserLock } from "../../services/user-lock.js";
 import { presentUserApplications } from "../../services/system-apps.js";
@@ -42,21 +50,36 @@ import {
   profileFieldsSchema,
   profileUpdateSet,
 } from "../profile-fields.js";
+import {
+  assertUsernameAvailable,
+  assertUsernameChangeAllowed,
+} from "../../services/usernames.js";
+import {
+  deleteGrantsNamingSubject,
+  deleteResourcesOwnedByUser,
+} from "../../services/resources/resource-deletion.js";
+import { phoneVerificationResetSet } from "../../services/phone.js";
 
 // superadmin cannot be assigned via API — it is provisioned only at bootstrap via env vars.
+// `developer` is assigned here by admins, or granted automatically once a card is verified.
 const updateUserSchema = profileFieldsSchema.extend({
-  role: z.enum(["user", "admin"]).optional(),
+  role: z.enum(["user", "developer", "admin"]).optional(),
   isMfaRequired: z.boolean().optional(),
+  // Manual overrides until the SMS and age providers are wired.
+  phoneVerified: z.boolean().optional(),
+  ageVerified: z.boolean().optional(),
+  // Also written by the onboarding backend; an admin may correct it here.
+  cardVerified: z.boolean().optional(),
 });
 
 const createUserSchema = z.object({
   name: z.string().min(1).max(100),
   email: z.string().email(),
   password: z.string().min(8),
-  // Only superadmin can create admin users. "superadmin" is never assignable via API.
-  // The default is not forwarded to BetterAuth: the native endpoint demands
-  // `user:set-role` as soon as a role is present, and `admin` does not hold it.
-  role: z.enum(["user", "admin"]).default("user"),
+  // Only superadmin can create admin users. "superadmin" is never assignable
+  // via API. `developer` is assignable by any admin; it is applied after the
+  // native create so the admin role does not need `user:set-role`.
+  role: z.enum(["user", "developer", "admin"]).default("user"),
 });
 
 const setPasswordSchema = z.object({
@@ -193,11 +216,9 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
     try {
       const result = await auth.api.createUser({
         headers: fromNodeHeaders(req.headers),
-        // Forward `role` only when an explicit non-default role is requested:
-        // the native endpoint requires `user:set-role` for ANY supplied role
-        // and `admin` deliberately lacks it. Without the field BetterAuth
-        // applies the plugin's `defaultRole` ("user"), which is exactly what a
-        // plain admin is allowed to provision.
+        // Forward `role` only for admins: the native endpoint requires
+        // `user:set-role` for ANY supplied role and `admin` deliberately lacks
+        // it. A developer is promoted below through the controlled DB path.
         body: {
           name,
           email,
@@ -205,6 +226,20 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
           ...(role === "admin" ? { role } : {}),
         },
       });
+
+      if (role === "developer") {
+        const adapter = (await auth.$context).internalAdapter;
+        await mutateUserAndRefreshSnapshots(
+          adapter,
+          result.user.id,
+          async (tx) => {
+            await tx
+              .update(userTable)
+              .set({ role: "developer" })
+              .where(eq(userTable.id, result.user.id));
+          },
+        );
+      }
       // The native `/admin/create-user` endpoint does not trigger the
       // verification mail that `/sign-up/email` sends, so an admin-provisioned
       // account would otherwise stay unverified with no mail. Sent without a
@@ -221,7 +256,12 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
             ),
           );
       }
-      await reply.status(201).send({ user: result.user });
+      await reply.status(201).send({
+        user: {
+          ...result.user,
+          role: role === "developer" ? role : result.user.role,
+        },
+      });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to create user";
       throw ERR.USR_003(msg);
@@ -350,11 +390,25 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
 
     // Fetch target to enforce hierarchy checks
     const [targetRow] = await db
-      .select({ role: userTable.role })
+      .select({
+        role: userTable.role,
+        phone: userTable.phone,
+        phoneVerified: userTable.phoneVerified,
+        ageVerified: userTable.ageVerified,
+      })
       .from(userTable)
       .where(eq(userTable.id, req.params.id))
       .limit(1);
     if (!targetRow) throw ERR.USR_001();
+
+    await assertUsernameChangeAllowed(req.params.id, parsed.data.username);
+    if (parsed.data.username) {
+      try {
+        await assertUsernameAvailable(parsed.data.username, req.params.id);
+      } catch {
+        throw ERR.USR_003("Username is already taken");
+      }
+    }
 
     const callerRole = await getCallerRole(req);
     const targetRole = targetRow.role ?? "user";
@@ -371,48 +425,104 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
     // Never allow the last superadmin to be demoted — that would lock the
     // platform out of its highest privilege level. The count is enforced in the
     // same statement as the update so concurrent demotions cannot both pass.
-    if (role) {
-      // Direct DB update — set-role was removed from admin's BetterAuth permissions
-      // to prevent native API abuse; all role changes go through this controlled path.
-      if (targetRole === "superadmin") {
-        const demoted = await db
-          .update(userTable)
-          .set({ role })
-          .where(
-            and(
-              eq(userTable.id, req.params.id),
-              sql`(SELECT count(*) FROM ${userTable} WHERE ${userTable.role} = 'superadmin') > 1`,
-            ),
-          )
-          .returning({ id: userTable.id });
-        if (demoted.length === 0) throw ERR.USR_002();
-      } else {
-        await db
-          .update(userTable)
-          .set({ role })
-          .where(eq(userTable.id, req.params.id));
-      }
-    }
-
     const profileChanged = hasProfileChanges(parsed.data);
+    const phoneChanged =
+      parsed.data.phone !== undefined && parsed.data.phone !== targetRow.phone;
+    const verificationChanged =
+      parsed.data.phoneVerified !== undefined ||
+      parsed.data.ageVerified !== undefined ||
+      parsed.data.cardVerified !== undefined;
+    const changed =
+      role !== undefined ||
+      profileChanged ||
+      isMfaRequired !== undefined ||
+      verificationChanged;
 
-    if (profileChanged || isMfaRequired !== undefined) {
-      await db
-        .update(userTable)
-        .set({
-          ...profileUpdateSet(parsed.data),
-          ...(isMfaRequired !== undefined ? { isMfaRequired } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(userTable.id, req.params.id));
+    if (changed) {
+      const adapter = (await auth.$context).internalAdapter;
+      await mutateUserAndRefreshSnapshots(
+        adapter,
+        req.params.id,
+        async (tx) => {
+          if (role) {
+            // Direct DB update — set-role was removed from admin's BetterAuth
+            // permissions to prevent native API abuse; all role changes go
+            // through this controlled path.
+            if (targetRole === "superadmin") {
+              const demoted = await tx
+                .update(userTable)
+                .set({ role })
+                .where(
+                  and(
+                    eq(userTable.id, req.params.id),
+                    sql`(SELECT count(*) FROM ${userTable} WHERE ${userTable.role} = 'superadmin') > 1`,
+                  ),
+                )
+                .returning({ id: userTable.id });
+              if (demoted.length === 0) throw ERR.USR_002();
+            } else {
+              await tx
+                .update(userTable)
+                .set({ role })
+                .where(eq(userTable.id, req.params.id));
+            }
+          }
+
+          if (
+            profileChanged ||
+            isMfaRequired !== undefined ||
+            verificationChanged
+          ) {
+            const now = new Date();
+            // Changing the number always revokes its proof, even when the
+            // administrator also asks to mark it verified in the same request.
+            const phoneVerified = phoneChanged
+              ? false
+              : parsed.data.phoneVerified;
+            const ageVerified = parsed.data.ageVerified;
+            const cardVerified = parsed.data.cardVerified;
+            await tx
+              .update(userTable)
+              .set({
+                ...profileUpdateSet(parsed.data),
+                ...(isMfaRequired !== undefined ? { isMfaRequired } : {}),
+                ...(phoneVerified !== undefined
+                  ? {
+                      phoneVerified,
+                      phoneVerifiedAt: phoneVerified ? now : null,
+                      phoneVerificationMethod: phoneVerified ? "admin" : null,
+                    }
+                  : phoneChanged
+                    ? phoneVerificationResetSet()
+                    : {}),
+                ...(ageVerified !== undefined
+                  ? {
+                      ageVerified,
+                      ageVerifiedAt: ageVerified ? now : null,
+                      ageVerificationMethod: ageVerified ? "admin" : null,
+                    }
+                  : {}),
+                ...(cardVerified !== undefined
+                  ? {
+                      cardVerified,
+                      cardVerifiedAt: cardVerified ? now : null,
+                      cardVerificationMethod: cardVerified ? "admin" : null,
+                    }
+                  : {}),
+                updatedAt: now,
+              })
+              .where(eq(userTable.id, req.params.id));
+          }
+        },
+      );
     }
 
     // One announcement per completed request, and only when something was
     // actually written: an empty PATCH is not a change. The role change and the
     // profile change above are one edit of one user as far as the admin screen
     // is concerned.
-    if (role !== undefined || profileChanged || isMfaRequired !== undefined) {
-      publishEvent("user.changed");
+    if (changed) {
+      publishEvent("user.changed", [ADMIN_ROOM, userRoom(req.params.id)]);
     }
     if (profileChanged) {
       await syncBillingCustomerBestEffort("user", req.params.id);
@@ -639,7 +749,11 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
             .where(eq(userTable.id, req.params.id));
         });
         const mfa = await reconcileMfaFlag(req.params.id);
-        publishEvent("user.changed");
+        await refreshUserSessionSnapshots(
+          (await auth.$context).internalAdapter,
+          req.params.id,
+        );
+        publishEvent("user.changed", [ADMIN_ROOM, userRoom(req.params.id)]);
 
         await reply.send({ ok: true, mfa });
       } finally {
@@ -673,10 +787,17 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
 
       // Re-sending also reverts the account to unverified: the new link must
       // prove ownership again, exactly like a fresh sign-up.
-      await db
-        .update(userTable)
-        .set({ emailVerified: false })
-        .where(eq(userTable.id, req.params.id));
+      const adapter = (await auth.$context).internalAdapter;
+      await mutateUserAndRefreshSnapshots(
+        adapter,
+        req.params.id,
+        async (tx) => {
+          await tx
+            .update(userTable)
+            .set({ emailVerified: false })
+            .where(eq(userTable.id, req.params.id));
+        },
+      );
 
       // No session: BetterAuth only allows a mismatched target address on the
       // unauthenticated branch of /send-verification-email.
@@ -686,16 +807,26 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
         });
       } catch (err) {
         // Do not leave a previously-verified account locked out (with
-        // REQUIRE_EMAIL_VERIFICATION) when the send fails.
+        // REQUIRE_EMAIL_VERIFICATION) when the send fails. The flag restore is
+        // a plain DB write so a Redis outage cannot roll it back and mask the
+        // original mail error; the mirror refresh is best-effort.
         if (targetRow.emailVerified) {
-          await db
-            .update(userTable)
-            .set({ emailVerified: true })
-            .where(eq(userTable.id, req.params.id));
+          try {
+            await db
+              .update(userTable)
+              .set({ emailVerified: true })
+              .where(eq(userTable.id, req.params.id));
+            await refreshUserSessionSnapshots(adapter, req.params.id);
+          } catch (revertErr) {
+            req.log.error(
+              { err: revertErr },
+              "failed to restore email verification after a failed send",
+            );
+          }
         }
         throw err;
       }
-      publishEvent("user.changed");
+      publishEvent("user.changed", [ADMIN_ROOM, userRoom(req.params.id)]);
       await reply.send({ ok: true });
     },
   );
@@ -716,11 +847,17 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
         throw ERR.AUTH_011("Insufficient permissions to verify this user");
       }
 
-      await db
-        .update(userTable)
-        .set({ emailVerified: true })
-        .where(eq(userTable.id, req.params.id));
-      publishEvent("user.changed");
+      await mutateUserAndRefreshSnapshots(
+        (await auth.$context).internalAdapter,
+        req.params.id,
+        async (tx) => {
+          await tx
+            .update(userTable)
+            .set({ emailVerified: true })
+            .where(eq(userTable.id, req.params.id));
+        },
+      );
+      publishEvent("user.changed", [ADMIN_ROOM, userRoom(req.params.id)]);
       await reply.send({ ok: true });
     },
   );
@@ -779,12 +916,15 @@ export async function usersRoutes(fastify: FastifyInstance): Promise<void> {
       await tx
         .delete(userApplications)
         .where(eq(userApplications.userId, req.params.id));
+      // Resources and grants name the user by a plain id, with no foreign key.
+      await deleteResourcesOwnedByUser(req.params.id, tx);
+      await deleteGrantsNamingSubject("user", req.params.id, tx);
       await tx.delete(userTable).where(eq(userTable.id, req.params.id));
     });
 
     // After the transaction, so the row is really gone before any client
     // re-reads the user list.
-    publishEvent("user.changed");
+    publishEvent("user.changed", [ADMIN_ROOM, userRoom(req.params.id)]);
 
     await reply.status(204).send();
   });

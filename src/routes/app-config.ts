@@ -63,6 +63,10 @@ export async function appConfigRoutes(fastify: FastifyInstance): Promise<void> {
           logoDarkUrl: config.appLogoDarkUrl ?? null,
           emailVerificationEnabled,
           showcase: config.showcase,
+          resourceSharing: config.features.resourceSharing,
+          sshSharing:
+            config.features.resourceSharing &&
+            config.resources.enabledSchemes.includes("ssh"),
         });
       }
 
@@ -71,6 +75,7 @@ export async function appConfigRoutes(fastify: FastifyInstance): Promise<void> {
           allowRegister: applications.allowRegister,
           enabledSocialProviders: applications.enabledSocialProviders,
           billingMode: applications.billingMode,
+          demoMode: applications.demoMode,
           name: applications.name,
           icon: applications.icon,
         })
@@ -84,6 +89,7 @@ export async function appConfigRoutes(fastify: FastifyInstance): Promise<void> {
         allowRegister: app.allowRegister,
         enabledSocialProviders: socialProvidersFor(app.enabledSocialProviders),
         billingMode: app.billingMode,
+        demoMode: app.demoMode,
         name: app.name,
         icon: app.icon ?? null,
         appName: config.appName,

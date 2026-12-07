@@ -12,21 +12,26 @@ import {
 import {
   session as sessionTable,
   user as userTable,
-  member as memberTable,
-  organization as organizationTable,
 } from "../db/auth-schema.js";
 import { and, eq, gt, inArray } from "drizzle-orm";
 import { ERR } from "../errors.js";
 import { auth } from "../auth.js";
 import { requireSession, requireFullSession } from "../middleware.js";
-import { publishEvent } from "../services/event-bus.js";
+import { ADMIN_ROOM, publishEvent, userRoom } from "../services/event-bus.js";
 import { isStripeConfigured } from "../services/stripe.js";
 import { setUserSubscription } from "../services/subscriptions.js";
 import { listInvoices } from "../services/billing/invoices.js";
+import { resolveReturnTo } from "../services/billing/return-to.js";
 import { getApplicationUsage } from "../services/billing/app-views.js";
 import { syncBillingCustomerBestEffort } from "../services/billing/customers.js";
 import { profileFieldsSchema, profileUpdateSet } from "./profile-fields.js";
+import { phoneVerificationResetSet } from "../services/phone.js";
+import {
+  assertUsernameAvailable,
+  assertUsernameChangeAllowed,
+} from "../services/usernames.js";
 import { getMfaState, hasBackupCodes } from "../services/mfa.js";
+import { mutateUserAndRefreshSnapshots } from "../services/session-snapshot.js";
 import { revokeOtherUserRefreshTokens } from "../services/oauth-tokens.js";
 import {
   createBillingPortalUrl,
@@ -245,6 +250,7 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
   const checkoutBodySchema = z.object({
     applicationId: z.string().uuid(),
     planId: z.string().uuid(),
+    returnTo: z.string().min(1).max(2048).optional(),
   });
 
   // POST /api/user/billing/checkout — open a Stripe Checkout in subscription
@@ -268,8 +274,20 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
       )
       .limit(1);
     if (!access) throw ERR.APP_005();
+    const { returnTo, ...target } = parsed.data;
     await reply.send(
-      await createSubscriptionCheckout({ userId, ...parsed.data }),
+      await createSubscriptionCheckout({
+        userId,
+        ...target,
+        ...(returnTo !== undefined
+          ? {
+              returnTo: await resolveReturnTo(
+                { id: target.applicationId },
+                returnTo,
+              ),
+            }
+          : {}),
+      }),
     );
   });
 
@@ -459,32 +477,6 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
     },
   );
 
-  // GET /api/user/organizations
-  // Returns the organizations the current user is a member of.
-  fastify.get("/organizations", async (req, reply) => {
-    const userId = await requireSession(req, reply);
-    if (!userId) return;
-
-    const rows = await db
-      .select({
-        id: organizationTable.id,
-        name: organizationTable.name,
-        slug: organizationTable.slug,
-        logo: organizationTable.logo,
-        createdAt: organizationTable.createdAt,
-        role: memberTable.role,
-      })
-      .from(memberTable)
-      .innerJoin(
-        organizationTable,
-        eq(organizationTable.id, memberTable.organizationId),
-      )
-      .where(eq(memberTable.userId, userId))
-      .orderBy(organizationTable.name);
-
-    await reply.send({ organizations: rows });
-  });
-
   // PATCH /api/user/profile
   // Allows any authenticated user to update their own profile fields.
   fastify.patch("/profile", async (req, reply) => {
@@ -495,18 +487,42 @@ export async function userRoutes(fastify: FastifyInstance): Promise<void> {
     if (!parsed.success) {
       throw ERR.USR_003("Invalid profile data", parsed.error.flatten());
     }
+    await assertUsernameChangeAllowed(userId, parsed.data.username);
+    if (parsed.data.username) {
+      try {
+        await assertUsernameAvailable(parsed.data.username, userId);
+      } catch {
+        throw ERR.USR_003("Username is already taken");
+      }
+    }
 
-    await db
-      .update(userTable)
-      .set({
-        ...profileUpdateSet(parsed.data),
-        updatedAt: new Date(),
-      })
-      .where(eq(userTable.id, userId));
+    const [current] = await db
+      .select({ phone: userTable.phone })
+      .from(userTable)
+      .where(eq(userTable.id, userId))
+      .limit(1);
+    if (!current) throw ERR.USR_001();
+    const phoneChanged =
+      parsed.data.phone !== undefined && parsed.data.phone !== current.phone;
+
+    await mutateUserAndRefreshSnapshots(
+      (await auth.$context).internalAdapter,
+      userId,
+      async (tx) => {
+        await tx
+          .update(userTable)
+          .set({
+            ...profileUpdateSet(parsed.data),
+            ...(phoneChanged ? phoneVerificationResetSet() : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(userTable.id, userId));
+      },
+    );
 
     // A self-service profile edit is a user write like any other: the admin user
     // list renders these fields, so it must refresh too.
-    publishEvent("user.changed");
+    publishEvent("user.changed", [ADMIN_ROOM, userRoom(userId)]);
     // The Stripe Customer must carry the same identity as the local profile.
     await syncBillingCustomerBestEffort("user", userId);
 

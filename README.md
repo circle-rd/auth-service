@@ -77,6 +77,9 @@ Full documentation: **https://docs.circle-cyber.com/auth-service**
 
 - OAuth 2.1 / OIDC provider with discovery, PKCE, consent and refresh-token rotation.
 - Opt-in device authorization grant and OIDC back-channel logout.
+- Public-client device flow for reverse-agent enrolment: short-lived JWT
+  access tokens bound to the relay resource, rotating refresh tokens and a
+  `preferred_username` identity claim.
 - Compatibility profiles (Okta, Auth0, Keycloak) and migration guides to switch
   from another identity provider with as few application changes as possible.
 - Applications as first-class OAuth clients with per-app scopes and redirect URIs.
@@ -100,6 +103,17 @@ Full documentation: **https://docs.circle-cyber.com/auth-service**
   bills the cost afterwards; the admin interface signs in through auth-service.
 - Exchange rate and margin editable by superadmins; a reconciliation script
   compares the gateway's spend logs with the ledger.
+- Resource catalogue for gateway models. A member declares the models, agents
+  and MCP servers that `reverse-relay` learned for their own account; they are
+  validated at declaration when the relay wrote the object for that username
+  (`managed_by = reverse-relay`, `client_id` and reverse name starting with the
+  username). Any other gateway object stays pending for a platform
+  administrator. LiteLLM auto-routers are listed apart from models. Candidate
+  lists are served per application by
+  `/api/user/apps/:appId/model-candidates/{managed,native}`. At creation, a
+  resource can be shared with every member, a plan, an organization the creator
+  belongs to, or one active member (`audience` on `POST /api/user/resources`);
+  a grant to oneself is refused, since the owner already has access.
 
 **Platform**
 

@@ -5,6 +5,12 @@ import { config } from "./config.js";
 import type { ApiError } from "./errors.js";
 import { ERR } from "./errors.js";
 import { verifyBearerAccessToken } from "./services/oauth-tokens.js";
+import {
+  assertAppAdmin,
+  assertAppPermission,
+  type AppDelegationPermission,
+} from "./services/resources/authority.js";
+import { ADMIN_ROLES, hasAnyRole } from "./services/roles.js";
 
 /**
  * Shared Fastify authentication guards. Every admin route plugin attaches
@@ -34,26 +40,82 @@ async function sendAuthError(
 }
 
 /**
- * Reject the request unless the caller is an admin or superadmin. Sends the
- * error response itself; callers should stop when the reply has been sent.
+ * Reject the request unless the caller holds one of the allowed roles. Sends
+ * the error response itself; callers should stop when the reply has been sent.
  */
-export async function requireAdmin(
+export function requireAnyRole(allowed: readonly string[]) {
+  return async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const session = await getRequestSession(req);
+    if (!session) {
+      await reply.status(401).send(ERR.AUTH_001().toJSON());
+      return;
+    }
+    const role = (session.user as Record<string, unknown>).role as
+      string | undefined;
+    if (!hasAnyRole(role, allowed)) {
+      await reply
+        .status(403)
+        .send(ERR.AUTH_011("Insufficient permissions").toJSON());
+    }
+  };
+}
+
+/** Reject the request unless the caller is an admin or superadmin. */
+export const requireAdmin = requireAnyRole(ADMIN_ROLES);
+
+/**
+ * Require an authenticated session that may administer the given application.
+ *
+ * The application's built-in `admin` role is the original owner; explicit
+ * `app_delegation` rows add one least-privilege permission at a time. Unknown,
+ * foreign and unauthorised applications share the same 404 response.
+ * Returns "" after sending 401/404, so callers can `if (!userId) return;`.
+ */
+export async function requireAppDelegation(
   req: FastifyRequest,
   reply: FastifyReply,
-): Promise<void> {
+  applicationId: string,
+  permission: AppDelegationPermission,
+): Promise<string> {
   const session = await getRequestSession(req);
   if (!session) {
-    await reply.status(401).send(ERR.AUTH_001().toJSON());
-    return;
+    return sendAuthError(reply, ERR.AUTH_001());
   }
-  const role = (session.user as Record<string, unknown>).role as
-    string | undefined;
-  if (role !== "admin" && role !== "superadmin") {
-    await reply
-      .status(403)
-      .send(ERR.AUTH_011("Insufficient permissions").toJSON());
-    return;
+  try {
+    await assertAppPermission(session.user.id, applicationId, permission);
+  } catch (error) {
+    if (error instanceof Error && "toJSON" in error) {
+      const apiError = error as ApiError;
+      return sendAuthError(reply, apiError);
+    }
+    throw error;
   }
+  return session.user.id;
+}
+
+/**
+ * Require an authenticated application admin (or platform admin). Unknown,
+ * foreign and unauthorised applications share the same 404 response.
+ */
+export async function requireResourceAppAdmin(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  applicationId: string,
+): Promise<string> {
+  const session = await getRequestSession(req);
+  if (!session) {
+    return sendAuthError(reply, ERR.AUTH_001());
+  }
+  try {
+    await assertAppAdmin(session.user.id, applicationId);
+  } catch (error) {
+    if (error instanceof Error && "toJSON" in error) {
+      const apiError = error as ApiError;
+      return sendAuthError(reply, apiError);
+    }
+    throw error;
+  }
+  return session.user.id;
 }
 
 /**
@@ -71,45 +133,59 @@ export async function requireSession(
   return session.user.id;
 }
 
+/** The user behind a request and the OAuth client it came through. */
+export interface UserCaller {
+  userId: string;
+  // Null for the auth-service UI session, the client id for a bearer token.
+  clientId: string | null;
+}
+
 /**
  * Accept either the caller's BetterAuth session or a user-bound JWT bearer
- * token minted for this API (`aud` must include the issuer URL).
+ * token minted for this API (`aud` must include the issuer URL). A bearer
+ * token must carry at least one of the accepted scopes. Sends the error
+ * response and returns null when the caller is refused.
+ */
+export async function requireUserOrBearerCaller(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  scope: string | readonly string[],
+): Promise<UserCaller | null> {
+  const accepted = typeof scope === "string" ? [scope] : scope;
+  const authorization = req.headers.authorization;
+  if (authorization?.startsWith("Bearer ")) {
+    const verified = await verifyBearerAccessToken(authorization.slice(7));
+    const refusal = !verified
+      ? ERR.AUTH_001("Invalid or expired access token")
+      : verified.userId === null
+        ? ERR.AUTH_011("A user-bound access token is required")
+        : !verified.audiences.includes(config.betterAuth.url)
+          ? ERR.AUTH_011("Access token audience does not include this API")
+          : !verified.scopes.some((granted) => accepted.includes(granted))
+            ? ERR.AUTH_011(`Missing required scope: ${accepted.join(" or ")}`)
+            : null;
+    if (refusal || !verified?.userId) {
+      await sendAuthError(reply, refusal ?? ERR.AUTH_001());
+      return null;
+    }
+    return { userId: verified.userId, clientId: verified.clientId };
+  }
+  const userId = await requireSession(req, reply);
+  return userId ? { userId, clientId: null } : null;
+}
+
+/**
+ * Same admission as `requireUserOrBearerCaller`, for routes that only need the
+ * user. Returns "" after sending the error, so callers can
+ * `if (!userId) return;`.
  */
 export async function requireUserOrBearer(
   req: FastifyRequest,
   reply: FastifyReply,
-  scope: string,
+  scope: string | readonly string[],
 ): Promise<string> {
-  const authorization = req.headers.authorization;
-  if (authorization?.startsWith("Bearer ")) {
-    const verified = await verifyBearerAccessToken(authorization.slice(7));
-    if (!verified) {
-      return sendAuthError(
-        reply,
-        ERR.AUTH_001("Invalid or expired access token"),
-      );
-    }
-    if (verified.userId === null) {
-      return sendAuthError(
-        reply,
-        ERR.AUTH_011("A user-bound access token is required"),
-      );
-    }
-    if (!verified.audiences.includes(config.betterAuth.url)) {
-      return sendAuthError(
-        reply,
-        ERR.AUTH_011("Access token audience does not include this API"),
-      );
-    }
-    if (!verified.scopes.includes(scope)) {
-      return sendAuthError(
-        reply,
-        ERR.AUTH_011(`Missing required scope: ${scope}`),
-      );
-    }
-    return verified.userId;
-  }
-  return requireSession(req, reply);
+  const caller = await requireUserOrBearerCaller(req, reply, scope);
+  return caller?.userId ?? "";
 }
 
 /** Require a session and return both user id and session id, or null. */

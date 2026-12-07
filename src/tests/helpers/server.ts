@@ -70,7 +70,12 @@ export async function makeAuthServer(
  */
 export async function signUpAndSignIn(
   handle: AuthServerHandle,
-  opts: { email: string; password: string; name: string },
+  opts: {
+    email: string;
+    password: string;
+    name: string;
+    remoteAddress?: string;
+  },
 ): Promise<{ cookie: string }> {
   const { app, capture } = handle;
 
@@ -78,8 +83,14 @@ export async function signUpAndSignIn(
   const signUp = await app.inject({
     method: "POST",
     url: "/api/auth/sign-up/email",
-    payload: { ...opts, callbackURL: REGISTRATION_CALLBACK_URL },
+    payload: {
+      email: opts.email,
+      password: opts.password,
+      name: opts.name,
+      callbackURL: REGISTRATION_CALLBACK_URL,
+    },
     headers: { "content-type": "application/json" },
+    ...(opts.remoteAddress ? { remoteAddress: opts.remoteAddress } : {}),
   });
   if (signUp.statusCode !== 200) {
     throw new Error(`sign-up failed: ${signUp.statusCode} ${signUp.body}`);
@@ -94,6 +105,7 @@ export async function signUpAndSignIn(
     url: "/api/auth/sign-in/email",
     payload: { email: opts.email, password: opts.password },
     headers: { "content-type": "application/json" },
+    ...(opts.remoteAddress ? { remoteAddress: opts.remoteAddress } : {}),
   });
   if (signIn.statusCode !== 200) {
     throw new Error(`sign-in failed: ${signIn.statusCode} ${signIn.body}`);

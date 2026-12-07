@@ -1,4 +1,7 @@
 import type { Application } from '@/types';
+import { TEAMS_SCOPE, withManagedScope } from './scopes';
+
+export const RESOURCE_SELF_SCOPE = 'resources:self:manage';
 
 export const ALL_PROVIDERS = ['google', 'github', 'linkedin', 'microsoft', 'apple'] as const;
 export type ProviderKey = (typeof ALL_PROVIDERS)[number];
@@ -21,10 +24,15 @@ export interface ApplicationFormState {
   icon: string;
   isActive: boolean;
   isPublic: boolean;
+  isInternal: boolean;
   skipConsent: boolean;
   isMfaRequired: boolean;
   allowRegister: boolean;
   billingDelegated: boolean;
+  resourceSharingEnabled: boolean;
+  teamsEnabled: boolean;
+  autoShareRelayModels: boolean;
+  resourceWebhookUrl: string;
   allowedScopes: string[];
   redirectUris: string[];
   allowedResources: string[];
@@ -54,10 +62,15 @@ export function emptyApplicationForm(
     icon: '',
     isActive: true,
     isPublic: false,
+    isInternal: false,
     skipConsent: false,
     isMfaRequired: false,
     allowRegister: true,
     billingDelegated: false,
+    resourceSharingEnabled: false,
+    teamsEnabled: false,
+    autoShareRelayModels: false,
+    resourceWebhookUrl: '',
     allowedScopes: [...DEFAULT_SCOPES],
     redirectUris: [''],
     allowedResources: [],
@@ -80,11 +93,23 @@ export function formFromApplication(a: Application): ApplicationFormState {
     icon: a.icon ?? '',
     isActive: a.isActive,
     isPublic: a.isPublic,
+    isInternal: a.isInternal ?? false,
     skipConsent: a.skipConsent,
     isMfaRequired: a.isMfaRequired,
     allowRegister: a.allowRegister,
     billingDelegated: a.billingMode === 'delegated',
-    allowedScopes: [...a.allowedScopes],
+    resourceSharingEnabled: a.resourceSharingEnabled,
+    resourceWebhookUrl: a.resourceWebhookUrl ?? '',
+    teamsEnabled: a.teamsEnabled,
+    autoShareRelayModels: a.autoShareRelayModels,
+    // The scopes are owned by the Resource sharing and Teams options, not picked by hand.
+    allowedScopes: withManagedScope(
+      a.resourceSharingEnabled
+        ? [...new Set([...a.allowedScopes, RESOURCE_SELF_SCOPE])]
+        : a.allowedScopes.filter((scope) => scope !== RESOURCE_SELF_SCOPE),
+      TEAMS_SCOPE,
+      a.teamsEnabled,
+    ),
     redirectUris: a.redirectUris.length ? [...a.redirectUris] : [''],
     allowedResources: [...(a.allowedResources ?? [])],
     enabledSocialProviders: a.enabledSocialProviders ? [...a.enabledSocialProviders] : null,

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 frontend/dist/
+bench/results/
 frontend-dist/
 .env
 *.js.map
@@ -38,3 +39,8 @@ templates/*
 tmp/
 # Gateway config exported by `pnpm llm:export` (may reference credentials; never commit)
 litellm-gateway-config.json
+
+# Local plans
+*.docx
+test-results/
+playwright-report/

@@ -233,6 +233,39 @@ describe("subscription checkout and portal", () => {
     });
   });
 
+  it("returns the payer to the validated address, and to the profile page by default", async () => {
+    const { app, plan } = await seed();
+    await db.insert(subscriptionPlanPrices).values({
+      planId: plan.id,
+      name: "Monthly",
+      amount: "1500",
+      interval: "month",
+      billingType: "fixed",
+      stripePriceId: "price_month",
+    });
+
+    await createSubscriptionCheckout({
+      userId: "u1",
+      applicationId: app.id,
+      planId: plan.id,
+    });
+    expect(calls.checkoutCreate[0]).toMatchObject({
+      success_url: expect.stringMatching(/\/profile\?subscription=success$/),
+      cancel_url: expect.stringMatching(/\/profile\?subscription=cancelled$/),
+    });
+
+    await createSubscriptionCheckout({
+      userId: "u1",
+      applicationId: app.id,
+      planId: plan.id,
+      returnTo: "https://portal.example.com/back",
+    });
+    expect(calls.checkoutCreate[1]).toMatchObject({
+      success_url: "https://portal.example.com/back?subscription=success",
+      cancel_url: "https://portal.example.com/back?subscription=cancelled",
+    });
+  });
+
   it("refuses a plan without a recurring price", async () => {
     const { app, plan } = await seed();
     await expect(

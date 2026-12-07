@@ -47,6 +47,12 @@ export const ERR = {
     msg = "Verify your email address before accepting this invitation",
   ) => new ApiError(403, "AUTH_015", msg),
   AUTH_016: (msg = "Session not found") => new ApiError(404, "AUTH_016", msg),
+  AUTH_017: (msg = "Password confirmation failed") =>
+    new ApiError(403, "AUTH_017", msg),
+  AUTH_018: (msg = "Second-factor confirmation failed") =>
+    new ApiError(403, "AUTH_018", msg),
+  AUTH_019: (msg = "A recent sign-in is required for this action") =>
+    new ApiError(403, "AUTH_019", msg),
 
   // ── APP ───────────────────────────────────────────────────────────────────
   APP_001: (msg = "Invalid application data", details?: unknown) =>
@@ -60,6 +66,10 @@ export const ERR = {
     new ApiError(403, "APP_006", msg),
   APP_007: (msg = "System applications cannot be deleted") =>
     new ApiError(403, "APP_007", msg),
+  APP_008: (msg = "Demo application limit reached", details?: unknown) =>
+    new ApiError(403, "APP_008", msg, details),
+  APP_009: (msg = "This application is suspended by the platform") =>
+    new ApiError(403, "APP_009", msg),
 
   // ── PERM ──────────────────────────────────────────────────────────────────
   PERM_001: (msg = "Invalid permission format") =>
@@ -73,6 +83,8 @@ export const ERR = {
     new ApiError(409, "PERM_005", msg),
   PERM_006: (msg = "Cannot delete a role that is assigned to users") =>
     new ApiError(400, "PERM_006", msg),
+  PERM_007: (msg = "This application may not grant that role") =>
+    new ApiError(403, "PERM_007", msg),
 
   // ── SUB ───────────────────────────────────────────────────────────────────
   SUB_001: (msg = "Subscription plan not found") =>
@@ -145,6 +157,93 @@ export const ERR = {
     new ApiError(404, "ORG_004", msg),
   ORG_005: (msg = "User is already a member of this organization") =>
     new ApiError(409, "ORG_005", msg),
+  ORG_006: (msg = "Domain verification is not configured") =>
+    new ApiError(400, "ORG_006", msg),
+  ORG_007: (msg = "DNS TXT record not found or does not match") =>
+    new ApiError(400, "ORG_007", msg),
+  ORG_008: (msg = "This domain is already verified by another organization") =>
+    new ApiError(409, "ORG_008", msg),
+  ORG_009: (msg = "Auto-enrollment requires a verified domain") =>
+    new ApiError(400, "ORG_009", msg),
+  ORG_010: (msg = "DNS lookup failed; try again") =>
+    new ApiError(503, "ORG_010", msg),
+  ORG_011: (msg = "The last owner of a team cannot leave it") =>
+    new ApiError(409, "ORG_011", msg),
+  ORG_012: (msg = "This operation is only available for teams") =>
+    new ApiError(403, "ORG_012", msg),
+  ORG_013: (msg = "Team quota reached") => new ApiError(403, "ORG_013", msg),
+  ORG_014: (msg = "Invitation token is not valid") =>
+    new ApiError(404, "ORG_014", msg),
+  ORG_015: (msg = "This team is not public") =>
+    new ApiError(403, "ORG_015", msg),
+  ORG_016: (msg = "Only a team owner can change its visibility") =>
+    new ApiError(403, "ORG_016", msg),
+  ORG_017: (
+    msg = "Only a platform administrator or the team owner can delete this team",
+  ) => new ApiError(403, "ORG_017", msg),
+  // ── RES ───────────────────────────────────────────────────────────────────
+  RES_001: (msg = "Invalid resource data", details?: unknown) =>
+    new ApiError(400, "RES_001", msg, details),
+  // Uniform denial: never distinguishes unknown, unpublished or disabled.
+  RES_002: (msg = "Resource not found") => new ApiError(404, "RES_002", msg),
+  RES_003: (msg = "Resource key already exists") =>
+    new ApiError(409, "RES_003", msg),
+  RES_004: (msg = "Resource not available") =>
+    new ApiError(404, "RES_004", msg),
+  RES_005: (msg = "Invalid resource URI") => new ApiError(400, "RES_005", msg),
+  RES_006: (msg = "Resource key is immutable once published") =>
+    new ApiError(409, "RES_006", msg),
+  RES_007: (msg = "Resource grant not found") =>
+    new ApiError(404, "RES_007", msg),
+  RES_008: (msg = "An active grant already exists for this subject") =>
+    new ApiError(409, "RES_008", msg),
+  RES_009: (msg = "Resource upstream reference is immutable once published") =>
+    new ApiError(409, "RES_009", msg),
+  RES_010: (msg = "Resource invitation is invalid, expired or already used") =>
+    new ApiError(400, "RES_010", msg),
+  RES_011: (
+    msg = "Usage record is not attributable to this subject and plan",
+  ) => new ApiError(400, "RES_011", msg),
+  RES_012: (msg = "Usage record conflicts with an existing event") =>
+    new ApiError(409, "RES_012", msg),
+  RES_013: (msg = "Resource scheme still has resources") =>
+    new ApiError(409, "RES_013", msg),
+  RES_014: (
+    msg = "Permission level is not supported by this resource scheme",
+  ) => new ApiError(400, "RES_014", msg),
+  RES_015: (msg = "Resource grant is no longer active") =>
+    new ApiError(409, "RES_015", msg),
+  // A 4xx other than 401/403/408/429 makes the gateway stop retrying the event.
+  RES_016: (msg = "Usage event does not match a valid decision") =>
+    new ApiError(400, "RES_016", msg),
+  RES_017: (msg = "A username is required to declare this resource") =>
+    new ApiError(400, "RES_017", msg),
+  RES_018: (
+    msg = "The username is the namespace of resources the account owns",
+  ) => new ApiError(409, "RES_018", msg),
+  RES_019: (msg = "The relay still serves this model") =>
+    new ApiError(409, "RES_019", msg),
+  RES_020: (msg = "Only a revoked or expired grant can be deleted") =>
+    new ApiError(409, "RES_020", msg),
+
+  // ── KEY ───────────────────────────────────────────────────────────────────
+  KEY_001: (msg = "Malformed, unknown or revoked gateway key") =>
+    new ApiError(401, "KEY_001", msg),
+  KEY_002: (msg = "Gateway key not found") => new ApiError(404, "KEY_002", msg),
+  KEY_003: (msg = "Invalid gateway key payload") =>
+    new ApiError(400, "KEY_003", msg),
+  KEY_004: (
+    msg = "Gateway key admission failed: membership, application or organization",
+  ) => new ApiError(403, "KEY_004", msg),
+  KEY_005: (msg = "Active gateway key limit reached") =>
+    new ApiError(409, "KEY_005", msg),
+
+  // ── MCP ───────────────────────────────────────────────────────────────────
+  MCP_001: (msg = "Invalid, expired or revoked MCP key") =>
+    new ApiError(401, "MCP_001", msg),
+  MCP_002: (msg = "No MCP key exists for this account") =>
+    new ApiError(404, "MCP_002", msg),
+
   // ── SRV ───────────────────────────────────────────────────────────────────
   SRV_001: (msg = "Internal server error") => new ApiError(500, "SRV_001", msg),
   SRV_002: (msg = "Service temporarily unavailable") =>

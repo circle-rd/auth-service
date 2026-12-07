@@ -50,6 +50,19 @@ const envSchema = z
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),
+    // Echo every Drizzle query to the console. A bench/diagnostic aid: verbose
+    // and statements may carry row values, so production rejects it.
+    LOG_SQL: envBoolean(false),
+    // In-process TTL cache for the bearer-token audience list.
+    // Resource changes propagate within the TTL; the unknown-kid retry picks
+    // up a fresh key set within one request. 0 disables the cache and makes
+    // every verification hit the database.
+    RESOURCE_CACHE_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(86_400)
+      .default(30),
 
     BETTER_AUTH_SECRET: z.string().min(16),
     BETTER_AUTH_URL: z.string().url(),
@@ -58,6 +71,15 @@ const envSchema = z
     // environments where a shared egress IP makes the default limit unusable
     // (for example, a conformance-suite deployment).
     BETTER_AUTH_RATE_LIMIT_ENABLED: optionalEnvBoolean,
+    // Global per-IP request ceiling for every non-exempt route. The default
+    // matches a conservative single instance; bigger deployments raise it
+    // behind a reverse proxy or load balancer that spreads source IPs.
+    RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().positive().default(600),
+
+    // Per-IP ceiling for the strict sign-in/sign-up/password-reset bucket. The
+    // default protects credential endpoints; automated suites raise it instead
+    // of disabling the bucket.
+    RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(10),
 
     // Display name used as TOTP issuer in authenticator apps and as BetterAuth
     // appName. Falls back to a sensible default when unset.
@@ -142,10 +164,110 @@ const envSchema = z
     LAST_LOGIN_METHOD_ENABLED: envBoolean(true),
     // OAuth 2.0 Device Authorization Grant (RFC 8628). Adds the `deviceCode`
     // table and /device approval page; opt-in because it widens the schema.
+    // This is the first-party variant (a device obtains a session).
     DEVICE_AUTHORIZATION_ENABLED: envBoolean(false),
+    // RFC 8628 device grant through the OAuth provider: a public client polls
+    // /oauth2/token and receives a JWT access token plus a rotating refresh
+    // token. Mutually exclusive with DEVICE_AUTHORIZATION_ENABLED because both
+    // variants install the same device-authorization plugin.
+    OAUTH_DEVICE_GRANT_ENABLED: envBoolean(false),
+    // Public client provisioned at startup for reverse-agent enrolment. The
+    // resource is the relay's public URL (the token audience); both are required
+    // when OAUTH_DEVICE_GRANT_ENABLED is on so a deployment cannot half-configure
+    // the flow.
+    REVERSE_AGENT_CLIENT_ID: z
+      .string()
+      .regex(
+        /^[a-z0-9][a-z0-9_-]{1,62}$/,
+        "must be 2-63 lowercase letters, digits, '_' or '-'",
+      )
+      .default("reverse-agent"),
+    // The reverse agent sends the relay's origin as `resource`, so store the
+    // same canonical form instead of whatever path the operator typed.
+    REVERSE_AGENT_RESOURCE: z
+      .string()
+      .url()
+      .transform((value) => new URL(value).origin)
+      .optional(),
+    REVERSE_AGENT_RESOURCE_NAME: z
+      .string()
+      .min(1)
+      .max(100)
+      .default("reverse-relay"),
+    // Short access-token lifetime on the relay resource; the refresh token keeps
+    // the agent enrolled and rotates on every use.
+    REVERSE_AGENT_ACCESS_TOKEN_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(3600)
+      .default(900),
     // One-shot reconciliation of `two_factor_enabled` for pre-existing MFA
     // factors. Off by default because it scans the historical user table.
     MFA_BACKFILL_ENABLED: envBoolean(false),
+    // Cross-application resource sharing. Off by default: when unset the
+    // gateway authorize/accessible routes are not mounted at all, so existing
+    // azp→team behaviour is untouched.
+    RESOURCE_SHARING_ENABLED: envBoolean(false),
+    // Teams created by one user through the SDK. Counted per creator; the
+    // quota is checked under a row lock, so concurrent requests cannot overshoot.
+    TEAM_MAX_PER_USER: z.coerce.number().int().positive().default(10),
+    // Demo applications one non-admin user may own. Unset: unlimited. A per-user
+    // limit set through the machine API overrides it.
+    DEVELOPER_MAX_DEMO_APPS: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.coerce.number().int().min(0).max(1000).optional(),
+    ),
+    // Comma-separated built-in resource schemes enabled on this deployment.
+    // A scheme whose dedicated service/profile is absent stays disabled even
+    // when applications enable it.
+    RESOURCE_SCHEMES_ENABLED: z.string().default(""),
+    // Monitoring retention. Startup defaults: 90 days of access events and
+    // 400 days of usage records, purged in batches by the sweeper.
+    RESOURCE_ACCESS_EVENT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(90),
+    RESOURCE_USAGE_RECORD_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(400),
+    // Revoked or expired grants and spent invitations are deleted this long
+    // after they stopped counting.
+    RESOURCE_GRANT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(3650)
+      .default(90),
+    RESOURCE_RETENTION_SWEEP_HOURS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(168)
+      .default(24),
+    // Lifetime of a signed gateway decision. The gateway caches a decision for
+    // at most 30 seconds, so the default leaves a margin without delaying a
+    // revocation.
+    GATEWAY_DECISION_TTL_S: z.coerce
+      .number()
+      .int()
+      .min(30)
+      .max(300)
+      .default(60),
+
+    // Long-lived consumer credentials: issued by auth-service, resolved by the
+    // LiteLLM hook on every request. The cap counts active keys only.
+    PERSONAL_GATEWAY_KEYS_ENABLED: envBoolean(true),
+    PERSONAL_GATEWAY_KEYS_MAX_PER_USER: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(20),
 
     // CAPTCHA on credential endpoints. Deliberately opt-in via CAPTCHA_ENABLED
     // (not merely by setting keys): enabling it rejects sign-in, sign-up and
@@ -223,10 +345,21 @@ const envSchema = z
     STRIPE_SECRET_KEY: z.string().optional(),
     STRIPE_WEBHOOK_SECRET: z.string().optional(),
 
+    // Model Context Protocol server. Disabled by default: enabling it exposes
+    // `/mcp` to OAuth bearer tokens carrying the MCP scopes.
+    MCP_ENABLED: envBoolean(false),
+    // Optional comma-separated OAuth client ids allowed to call `/mcp`. Empty
+    // means any client whose token carries the MCP scopes.
+    MCP_ALLOWED_CLIENT_IDS: z.string().optional(),
+
     // Bounds of an online wallet top-up, in whole euros. Currency conversion for
     // the customer is delegated to Stripe (Adaptive Pricing).
     WALLET_TOPUP_MIN_EUR: z.coerce.number().int().positive().default(5),
     WALLET_TOPUP_MAX_EUR: z.coerce.number().int().positive().default(500),
+
+    // Terms the user accepts when saving a card for automatic top-ups; linked
+    // from the Stripe Checkout consent text.
+    WALLET_AUTO_TOPUP_TERMS_URL: z.string().url().optional(),
 
     // Pricing of LLM usage reported by the gateway in US dollars: the rate is
     // explicit on purpose (no silent default for money) and the margin is a
@@ -238,14 +371,33 @@ const envSchema = z
       .optional(),
     WALLET_MARGIN_PERCENT: z.coerce.number().int().min(0).max(1000).default(0),
 
-    // LLM gateway (LiteLLM) administration API, used to keep one gateway team per
-    // application with LiteLLM support. The key is a restricted virtual key (team
-    // routes only) written by `litellm-provision` on a volume this service reads.
+    // LLM gateway (LiteLLM) inventory API. The key is a read-only virtual key
+    // written by `litellm-provision` on a volume this service reads. It is used
+    // only to mirror models, agents and MCP servers for entitlement resolution.
     LITELLM_URL: z.string().url().optional(),
-    LITELLM_PROVISIONER_KEY_FILE: z
+    LITELLM_INVENTORY_KEY_FILE: z
       .string()
       .min(1)
-      .default("/run/litellm-provisioner/key"),
+      .default("/run/litellm-provisioner/inventory-key"),
+    // SSH gateway contract. The envelope key encrypts resource identity keys;
+    // it is only required when the ssh scheme is enabled and a resource is set
+    // up. The public host/port build the validation command shown to owners.
+    SSH_GATEWAY_ENVELOPE_KEY: z.string().min(1).optional(),
+    SSH_GATEWAY_VALIDATION_HOST: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z.string().min(1).max(255).optional(),
+    ),
+    SSH_GATEWAY_EGRESS_IP: z.preprocess(
+      (v) => (v === "" ? undefined : v),
+      z
+        .string()
+        .refine(
+          (v) => isTrustedProxyEntry(v) && !TRUST_PROXY_KEYWORDS.includes(v),
+          "must be an IP or CIDR",
+        )
+        .optional(),
+    ),
+    SSH_GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(2222),
 
     // OAuth social providers (optional — each requires CLIENT_ID + CLIENT_SECRET)
     GOOGLE_CLIENT_ID: z.string().optional(),
@@ -260,6 +412,29 @@ const envSchema = z
     APPLE_CLIENT_SECRET: z.string().optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.LOG_SQL) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["LOG_SQL"],
+        message:
+          "must not be enabled in production (query parameters may contain credentials)",
+      });
+    }
+    if (data.OAUTH_DEVICE_GRANT_ENABLED && data.DEVICE_AUTHORIZATION_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["OAUTH_DEVICE_GRANT_ENABLED"],
+        message:
+          "cannot be combined with DEVICE_AUTHORIZATION_ENABLED; both install the device-authorization plugin",
+      });
+    }
+    if (data.OAUTH_DEVICE_GRANT_ENABLED && !data.REVERSE_AGENT_RESOURCE) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["REVERSE_AGENT_RESOURCE"],
+        message: "is required when OAUTH_DEVICE_GRANT_ENABLED is on",
+      });
+    }
     if (data.TRUST_PROXY_HOPS !== undefined) {
       ctx.addIssue({
         code: "custom",
@@ -309,9 +484,9 @@ const rawEnv = Object.fromEntries(
 const parsed = envSchema.safeParse(rawEnv);
 
 if (!parsed.success) {
-  console.error("Invalid environment variables:");
+  process.stderr.write("Invalid environment variables:\n");
   for (const issue of parsed.error.issues) {
-    console.error(`  ${issue.path.join(".")}: ${issue.message}`);
+    process.stderr.write(`  ${issue.path.join(".")}: ${issue.message}\n`);
   }
   process.exit(1);
 }
@@ -328,11 +503,11 @@ const anyEmailFlowEnabled =
   parsed.data.EMAIL_OTP_ENABLED;
 
 if (isProduction && anyEmailFlowEnabled && !parsed.data.SMTP_HOST) {
-  console.error(
+  process.stderr.write(
     "Invalid environment configuration:\n" +
       "  SMTP_HOST is required in production when REQUIRE_EMAIL_VERIFICATION, " +
       "MAGIC_LINK_ENABLED, or EMAIL_OTP_ENABLED is on.\n" +
-      "  Either set SMTP_HOST, or disable the email-dependent flows.",
+      "  Either set SMTP_HOST, or disable the email-dependent flows.\n",
   );
   process.exit(1);
 }
@@ -341,12 +516,20 @@ export const config = {
   port: parsed.data.PORT,
   host: parsed.data.HOST,
   nodeEnv: parsed.data.NODE_ENV,
-  isDev: parsed.data.NODE_ENV === "development",
+  logSql: parsed.data.LOG_SQL,
   betterAuth: {
     secret: parsed.data.BETTER_AUTH_SECRET,
     url: parsed.data.BETTER_AUTH_URL,
     rateLimitEnabled: parsed.data.BETTER_AUTH_RATE_LIMIT_ENABLED,
   },
+  rateLimit: {
+    globalMax: parsed.data.RATE_LIMIT_GLOBAL_MAX,
+    authMax: parsed.data.RATE_LIMIT_AUTH_MAX,
+  },
+  verificationCache: {
+    resourcesTtlSeconds: parsed.data.RESOURCE_CACHE_TTL_SECONDS,
+  },
+  isDev: parsed.data.NODE_ENV === "development",
   appName: parsed.data.APP_NAME,
   appLogoUrl: parsed.data.APP_LOGO_URL,
   appLogoDarkUrl: parsed.data.APP_LOGO_DARK_URL,
@@ -382,7 +565,35 @@ export const config = {
     haveIBeenPwned: parsed.data.HAVEIBEENPWNED_ENABLED,
     lastLoginMethod: parsed.data.LAST_LOGIN_METHOD_ENABLED,
     deviceAuthorization: parsed.data.DEVICE_AUTHORIZATION_ENABLED,
+    oauthDeviceGrant: parsed.data.OAUTH_DEVICE_GRANT_ENABLED,
     mfaBackfill: parsed.data.MFA_BACKFILL_ENABLED,
+    resourceSharing: parsed.data.RESOURCE_SHARING_ENABLED,
+  },
+  teams: {
+    maxPerUser: parsed.data.TEAM_MAX_PER_USER,
+  },
+  developer: {
+    maxDemoApps: parsed.data.DEVELOPER_MAX_DEMO_APPS ?? null,
+  },
+  reverseAgent: {
+    clientId: parsed.data.REVERSE_AGENT_CLIENT_ID,
+    resource: parsed.data.REVERSE_AGENT_RESOURCE,
+    resourceName: parsed.data.REVERSE_AGENT_RESOURCE_NAME,
+    accessTokenTtlSeconds: parsed.data.REVERSE_AGENT_ACCESS_TOKEN_TTL_SECONDS,
+  },
+  resources: {
+    enabledSchemes: parsed.data.RESOURCE_SCHEMES_ENABLED.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+    accessEventRetentionDays: parsed.data.RESOURCE_ACCESS_EVENT_RETENTION_DAYS,
+    usageRecordRetentionDays: parsed.data.RESOURCE_USAGE_RECORD_RETENTION_DAYS,
+    grantRetentionDays: parsed.data.RESOURCE_GRANT_RETENTION_DAYS,
+    retentionSweepHours: parsed.data.RESOURCE_RETENTION_SWEEP_HOURS,
+    decisionTtlSeconds: parsed.data.GATEWAY_DECISION_TTL_S,
+  },
+  personalGatewayKeys: {
+    enabled: parsed.data.PERSONAL_GATEWAY_KEYS_ENABLED,
+    maxPerUser: parsed.data.PERSONAL_GATEWAY_KEYS_MAX_PER_USER,
   },
   captcha: {
     enabled: !!(
@@ -416,15 +627,30 @@ export const config = {
     secretKey: parsed.data.STRIPE_SECRET_KEY,
     webhookSecret: parsed.data.STRIPE_WEBHOOK_SECRET,
   },
+  mcp: {
+    enabled: parsed.data.MCP_ENABLED,
+    allowedClientIds: (parsed.data.MCP_ALLOWED_CLIENT_IDS ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+    resourceUrl: `${parsed.data.BETTER_AUTH_URL.replace(/\/+$/, "")}/mcp`,
+  },
   wallet: {
     minTopupCents: parsed.data.WALLET_TOPUP_MIN_EUR * 100,
     maxTopupCents: parsed.data.WALLET_TOPUP_MAX_EUR * 100,
+    autoTopupTermsUrl: parsed.data.WALLET_AUTO_TOPUP_TERMS_URL,
     usdToEurRate: parsed.data.WALLET_USD_TO_EUR_RATE,
     marginPercent: parsed.data.WALLET_MARGIN_PERCENT,
   },
   litellm: {
     url: parsed.data.LITELLM_URL?.replace(/\/+$/, ""),
-    provisionerKeyFile: parsed.data.LITELLM_PROVISIONER_KEY_FILE,
+    inventoryKeyFile: parsed.data.LITELLM_INVENTORY_KEY_FILE,
+  },
+  sshGateway: {
+    envelopeKey: parsed.data.SSH_GATEWAY_ENVELOPE_KEY,
+    validationHost: parsed.data.SSH_GATEWAY_VALIDATION_HOST,
+    egressIp: parsed.data.SSH_GATEWAY_EGRESS_IP,
+    port: parsed.data.SSH_GATEWAY_PORT,
   },
   templatesDir: parsed.data.TEMPLATES_DIR || null,
   providers: {

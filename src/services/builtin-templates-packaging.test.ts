@@ -29,7 +29,17 @@ describe("Dockerfile ships built-in templates", () => {
         existsSync(join(root, "templates", "default", "emails", `${name}.eml`)),
       ).toBe(true);
     }
-    for (const page of ["login", "subscribe", "invoices", "billing-usage"]) {
+    for (const page of [
+      "login",
+      "subscribe",
+      "invoices",
+      "billing-usage",
+      "card",
+      "logout",
+      "consent",
+      "forgot-password",
+      "reset-password",
+    ]) {
       expect(
         existsSync(join(root, "templates", "default", `${page}.html`)),
       ).toBe(true);

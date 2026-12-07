@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -8,51 +8,86 @@ import {
   jsonb,
   index,
   uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
 
-export const user = pgTable("user", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").default(false).notNull(),
-  image: text("image"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at")
-    .defaultNow()
-    .$onUpdate(() => /* @__PURE__ */ new Date())
-    .notNull(),
-  twoFactorEnabled: boolean("two_factor_enabled").default(false),
-  role: text("role"),
-  banned: boolean("banned").default(false),
-  banReason: text("ban_reason"),
-  banExpires: timestamp("ban_expires"),
-  isMfaRequired: boolean("is_mfa_required").default(false),
-  phone: text("phone"),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  username: text("username"),
-  company: text("company"),
-  position: text("position"),
-  address: text("address"),
-  postalCode: text("postal_code"),
-  city: text("city"),
-  region: text("region"),
-  country: text("country"),
-  // Optional OpenID Connect profile claims. Kept separate from the display
-  // name so the UserInfo endpoint can return the standard claim set.
-  middleName: text("middle_name"),
-  profileUrl: text("profile_url"),
-  website: text("website"),
-  gender: text("gender"),
-  birthdate: text("birthdate"),
-  zoneinfo: text("zoneinfo"),
-  locale: text("locale"),
-  // Denormalised timestamp of the user's most recent successful login,
-  // updated by recordLogin() in src/services/login-history.ts. Allows the
-  // admin users listing to render a "last seen" column without joining the
-  // login_history table.
-  lastLoginAt: timestamp("last_login_at"),
-});
+export const user = pgTable(
+  "user",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").default(false).notNull(),
+    image: text("image"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+    twoFactorEnabled: boolean("two_factor_enabled").default(false),
+    role: text("role"),
+    banned: boolean("banned").default(false),
+    banReason: text("ban_reason"),
+    banExpires: timestamp("ban_expires"),
+    isMfaRequired: boolean("is_mfa_required").default(false),
+    phone: text("phone"),
+    // Verification state is server-controlled. `phone` stays a free-form
+    // display value until an OTP provider is wired; the flags are what relying
+    // parties consume.
+    phoneVerified: boolean("phone_verified").default(false).notNull(),
+    phoneVerifiedAt: timestamp("phone_verified_at"),
+    phoneVerificationMethod: text("phone_verification_method"),
+    // Age verification is deliberately limited to the 18+ threshold. The
+    // provider returns a proof, never a birthdate.
+    ageVerified: boolean("age_verified").default(false).notNull(),
+    ageVerifiedAt: timestamp("age_verified_at"),
+    ageVerificationMethod: text("age_verification_method"),
+    // Card verification is reported by the onboarding backend after its Stripe
+    // SetupIntent succeeds; it also grants the `developer` role.
+    cardVerified: boolean("card_verified").default(false).notNull(),
+    cardVerifiedAt: timestamp("card_verified_at"),
+    cardVerificationMethod: text("card_verification_method"),
+    // Internal marker: only accounts created through self-service sign-up are
+    // eligible for email-domain auto-enrollment. Admin-created accounts,
+    // imports and invitation-backed registrations stay out of it.
+    autoEnrollEligible: boolean("auto_enroll_eligible")
+      .default(false)
+      .notNull(),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    username: text("username"),
+    company: text("company"),
+    position: text("position"),
+    address: text("address"),
+    postalCode: text("postal_code"),
+    city: text("city"),
+    region: text("region"),
+    country: text("country"),
+    // Optional OpenID Connect profile claims. Kept separate from the display
+    // name so the UserInfo endpoint can return the standard claim set.
+    middleName: text("middle_name"),
+    profileUrl: text("profile_url"),
+    website: text("website"),
+    gender: text("gender"),
+    birthdate: text("birthdate"),
+    zoneinfo: text("zoneinfo"),
+    locale: text("locale"),
+    // Denormalised timestamp of the user's most recent successful login,
+    // updated by recordLogin() in src/services/login-history.ts. Allows the
+    // admin users listing to render a "last seen" column without joining the
+    // login_history table.
+    lastLoginAt: timestamp("last_login_at"),
+  },
+  (table) => [
+    // `preferred_username` is an account-wide identifier: two tenants sharing a
+    // username would still collide at the resource server, so uniqueness is global
+    // and case-insensitive. Nullable rows stay allowed for accounts that never set
+    // the optional profile field.
+    uniqueIndex("user_username_lower_idx")
+      .on(sql`lower(${table.username})`)
+      .where(sql`${table.username} is not null`),
+  ],
+);
 
 export const session = pgTable(
   "session",
@@ -101,17 +136,49 @@ export const account = pgTable(
 
 // ── Organization plugin tables ───────────────────────────────────────────────
 
-export const organization = pgTable("organization", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  logo: text("logo"),
-  // Bare hostname (example.com), used to qualify the organization in Stripe and
-  // for domain-based membership discovery. Never includes a scheme or path.
-  domain: text("domain"),
-  createdAt: timestamp("created_at").notNull(),
-  metadata: text("metadata"),
-});
+export const organization = pgTable(
+  "organization",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    logo: text("logo"),
+    // Teams are created by users through the SDK and never carry a domain. Set
+    // once at creation; administrators cannot change it.
+    team: boolean("team").default(false).notNull(),
+    // Public teams are discoverable and auto-joinable. Companies can never be
+    // public; the table check below keeps that invariant at rest.
+    isPublic: boolean("is_public").default(false).notNull(),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    // Bare hostname (example.com), used to qualify the organization in Stripe
+    // and, once verified, for domain-based membership discovery. Never includes
+    // a scheme or path.
+    domain: text("domain"),
+    // A verified domain may belong to one organization only. Unverified or
+    // missing domains are allowed to repeat because they grant nothing.
+    domainVerificationToken: text("domain_verification_token"),
+    domainVerifiedAt: timestamp("domain_verified_at"),
+    domainVerifiedBy: text("domain_verified_by"),
+    domainLastCheckedAt: timestamp("domain_last_checked_at"),
+    autoEnrollEnabled: boolean("auto_enroll_enabled").default(false).notNull(),
+    createdAt: timestamp("created_at").notNull(),
+    metadata: text("metadata"),
+  },
+  (table) => [
+    uniqueIndex("organization_verified_domain_unique_idx")
+      .on(sql`lower(${table.domain})`)
+      .where(
+        sql`${table.domain} is not null and ${table.domainVerifiedAt} is not null`,
+      ),
+    index("organization_createdBy_idx").on(table.createdBy),
+    check(
+      "organization_public_team_check",
+      sql`NOT ${table.isPublic} OR ${table.team}`,
+    ),
+  ],
+);
 
 export const member = pgTable(
   "member",
@@ -129,6 +196,10 @@ export const member = pgTable(
   (table) => [
     index("member_organizationId_idx").on(table.organizationId),
     index("member_userId_idx").on(table.userId),
+    uniqueIndex("member_organizationId_userId_unique_idx").on(
+      table.organizationId,
+      table.userId,
+    ),
   ],
 );
 
@@ -453,6 +524,10 @@ export const deviceCode = pgTable(
     pollingInterval: integer("polling_interval"),
     clientId: text("client_id"),
     scope: text("scope"),
+    // Added by the OAuth-provider device grant: the public client that owns
+    // the code and the resources the device may redeem it for.
+    oauthClientId: text("oauth_client_id"),
+    resources: text("resources").array(),
   },
   (table) => [
     uniqueIndex("deviceCode_deviceCode_idx").on(table.deviceCode),

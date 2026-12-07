@@ -315,6 +315,7 @@
 
   <script type="module">
     const AUTH_URL = '<%= it.AUTH_URL %>';
+    const APP_SLUG = '<%= it.APP_SLUG %>';
 
     // An internal BetterAuth resume returns the client redirect directly and
     // bypasses the authorize route that adds `session_state`.
@@ -350,10 +351,14 @@
         const form = document.getElementById('login-form');
         const oauthQuery = form ? form.oauthQuery.value : (document.getElementById('oauthQuery')?.value || '');
         const redirectTo = form ? (form.redirectTo.value || '/') : (document.getElementById('redirectTo')?.value || '/');
-        const params = new URLSearchParams();
-        params.set('redirectTo', oauthQuery ? '/api/auth/oauth2/authorize?' + oauthQuery : redirectTo);
-        params.set('mfa', 'pending');
-        window.location.href = '/auth?' + params.toString();
+        if (oauthQuery) {
+          window.location.href = '/two-factor?' + oauthQuery;
+        } else {
+          const params = new URLSearchParams();
+          if (APP_SLUG) params.set('client_id', APP_SLUG);
+          if (redirectTo && redirectTo !== '/') params.set('redirectTo', redirectTo);
+          window.location.href = '/two-factor' + (params.toString() ? '?' + params.toString() : '');
+        }
         return true;
       } catch {
         return false;

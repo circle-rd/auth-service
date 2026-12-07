@@ -3,6 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useApplicationsStore } from '@/stores/applications';
+import { useAppBranding } from '@/composables/useAppBranding';
 import { rotateSecret } from '@/api/applications';
 import { useToast } from '@/composables/useToast';
 import type { Application } from '@/types';
@@ -11,6 +12,7 @@ import AppLayout from '@/components/layout/AppLayout.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseSelect from '@/components/ui/BaseSelect.vue';
 import BaseToggle from '@/components/ui/BaseToggle.vue';
+import ApplicationIcon from '@/components/applications/ApplicationIcon.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import BaseBadge from '@/components/ui/BaseBadge.vue';
 import CopyField from '@/components/ui/CopyField.vue';
@@ -27,6 +29,8 @@ import {
   Pencil,
   Power,
   PowerOff,
+  FlaskConical,
+  Rocket,
   RefreshCw,
   Trash2,
   Globe,
@@ -34,12 +38,14 @@ import {
   AlertTriangle,
   Activity,
   Layers,
+  Share2,
 } from '@lucide/vue';
 
 const { t } = useI18n();
 const router = useRouter();
 const store = useApplicationsStore();
 const toast = useToast();
+const { resourceSharing } = useAppBranding();
 
 const showFormModal = ref(false);
 const editingApp = ref<Application | null>(null);
@@ -48,7 +54,9 @@ const showSecretModal = ref(false);
 const showRotateConfirm = ref(false);
 const deleteLoading = ref(false);
 const rotateLoading = ref(false);
+const demoLoading = ref(false);
 const selectedApp = ref<Application | null>(null);
+const pendingDemoApp = ref<Application | null>(null);
 const newSecret = ref('');
 const actionMenu = ref<string | null>(null);
 const filterActive = ref('');
@@ -149,6 +157,22 @@ async function handleRotate() {
   }
 }
 
+async function toggleDemo() {
+  const app = pendingDemoApp.value;
+  if (!app) return;
+  demoLoading.value = true;
+  try {
+    await store.updateApplication(app.id, { demoMode: !app.demoMode });
+    toast.success(t(app.demoMode ? 'applications.goProductionDone' : 'applications.backToDemoDone'));
+    pendingDemoApp.value = null;
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : t('applications.saveFailed'));
+  } finally {
+    demoLoading.value = false;
+    actionMenu.value = null;
+  }
+}
+
 async function toggleActive(app: Application) {
   await store.updateApplication(app.id, { isActive: !app.isActive });
   toast.success(`Application ${!app.isActive ? 'activated' : 'deactivated'}`);
@@ -179,12 +203,12 @@ function formatDate(iso: string) {
 
       <div
         v-if="store.loading"
-        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,32rem),1fr))] gap-4"
       >
         <div
           v-for="i in 3"
           :key="i"
-          class="h-48 bg-gradient-to-r from-surface-800 via-surface-700 to-surface-800 bg-[length:200%_100%] animate-shimmer rounded-2xl"
+          class="h-32 bg-gradient-to-r from-surface-800 via-surface-700 to-surface-800 bg-[length:200%_100%] animate-shimmer rounded-2xl"
         />
       </div>
 
@@ -201,32 +225,28 @@ function formatDate(iso: string) {
         </template>
       </EmptyState>
 
-      <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div v-else class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,32rem),1fr))] gap-4">
         <div
           v-for="app in filtered"
           :key="app.id"
-          class="rounded-2xl bg-surface-900/60 border border-surface-700/40 p-5 hover:border-surface-600/60 transition-all duration-200 group cursor-pointer"
+          class="@container relative rounded-2xl bg-surface-900/60 border border-surface-700/40 p-5 hover:border-surface-600/60 transition-all duration-200 group cursor-pointer"
           @click="router.push(`/applications/${app.id}`)"
         >
-          <div class="flex items-start justify-between mb-3">
-            <div class="flex items-center gap-3">
-              <div
-                class="w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-surface-800 flex items-center justify-center"
-              >
-                <img v-if="app.icon" :src="app.icon" class="w-full h-full object-cover" />
-                <span v-else class="text-sm font-bold text-surface-400">
-                  {{ app.name[0].toUpperCase() }}
-                </span>
-              </div>
-              <div>
-                <p class="text-sm font-semibold text-surface-200">{{ app.name }}</p>
-                <p class="text-xs font-mono text-surface-500">{{ app.slug }}</p>
+          <div class="flex flex-col gap-4 @lg:flex-row @lg:items-start @lg:gap-6">
+            <div class="flex min-w-0 flex-1 items-start gap-3 pr-8 @lg:pr-0">
+              <ApplicationIcon :name="app.name" :icon="app.icon" size="md" />
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-surface-200 truncate">{{ app.name }}</p>
+                <p class="text-xs font-mono text-surface-500 truncate">{{ app.slug }}</p>
+                <p v-if="app.description" class="text-xs text-surface-500 mt-1.5 line-clamp-2">
+                  {{ app.description }}
+                </p>
               </div>
             </div>
-            <div class="relative" @click.stop>
+            <div class="absolute top-3 right-3 z-10" @click.stop>
               <button
                 @click.stop="actionMenu = actionMenu === app.id ? null : app.id"
-                class="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-700/50 transition-colors opacity-0 group-hover:opacity-100"
+                class="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-700/50 transition-colors md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
               >
                 <MoreHorizontal class="w-4 h-4" />
               </button>
@@ -238,7 +258,7 @@ function formatDate(iso: string) {
                   @click="router.push(`/applications/${app.id}`)"
                   class="w-full text-left px-3 py-2.5 text-sm text-surface-300 hover:text-surface-100 hover:bg-surface-700/50 flex items-center gap-2"
                 >
-                  <Eye class="w-4 h-4" />View
+                  <Eye class="w-4 h-4" />{{ t('common.view') }}
                 </button>
                 <button
                   @click="openEdit(app)"
@@ -252,6 +272,16 @@ function formatDate(iso: string) {
                 >
                   <component :is="app.isActive ? PowerOff : Power" class="w-4 h-4" />
                   {{ app.isActive ? t('common.deactivate') : t('common.activate') }}
+                </button>
+                <button
+                  @click="
+                    pendingDemoApp = app;
+                    actionMenu = null;
+                  "
+                  class="w-full text-left px-3 py-2.5 text-sm text-surface-300 hover:text-surface-100 hover:bg-surface-700/50 flex items-center gap-2"
+                >
+                  <component :is="app.demoMode ? Rocket : FlaskConical" class="w-4 h-4" />
+                  {{ app.demoMode ? t('applications.goProduction') : t('applications.backToDemo') }}
                 </button>
                 <button
                   v-if="!app.isPublic"
@@ -277,58 +307,64 @@ function formatDate(iso: string) {
                 </button>
               </div>
             </div>
-          </div>
 
-          <p
-            v-if="app.description"
-            class="text-xs text-surface-500 mb-3 line-clamp-2"
-          >
-            {{ app.description }}
-          </p>
+            <div class="space-y-2 @lg:w-64 @lg:shrink-0 @lg:pr-8 @lg:text-right">
+              <div class="flex flex-wrap items-center gap-1.5 @lg:justify-end">
+                <BaseBadge
+                  :variant="app.isActive ? 'success' : 'neutral'"
+                  size="sm"
+                  dot
+                >
+                  {{ app.isActive ? t('common.active') : t('common.inactive') }}
+                </BaseBadge>
+                <BaseBadge :variant="app.demoMode ? 'warning' : 'success'" size="sm">
+                  {{ app.demoMode ? t('applications.demoBadge') : t('applications.prodBadge') }}
+                </BaseBadge>
+                <BaseBadge variant="neutral" size="sm">
+                  <component :is="app.isPublic ? Globe : Lock" class="w-3 h-3" />
+                  {{ app.isPublic ? t('applications.public') : t('applications.confidential') }}
+                </BaseBadge>
+                <BaseBadge v-if="app.isMfaRequired" variant="warning" size="sm">
+                  MFA
+                </BaseBadge>
+                <BaseBadge v-if="app.isSystem" variant="info" size="sm">
+                  {{ t('applications.system') }}
+                </BaseBadge>
+                <BaseBadge
+                  v-if="resourceSharing && app.resourceSharingEnabled"
+                  variant="info"
+                  size="sm"
+                >
+                  <Share2 class="w-3 h-3" />
+                  {{ t('applications.resourceSharing') }}
+                </BaseBadge>
+              </div>
 
-          <div class="flex flex-wrap gap-1.5 mb-3">
-            <BaseBadge
-              :variant="app.isActive ? 'success' : 'neutral'"
-              size="sm"
-              dot
-            >
-              {{ app.isActive ? t('common.active') : t('common.inactive') }}
-            </BaseBadge>
-            <BaseBadge variant="neutral" size="sm">
-              <component :is="app.isPublic ? Globe : Lock" class="w-3 h-3" />
-              {{ app.isPublic ? t('applications.public') : t('applications.confidential') }}
-            </BaseBadge>
-            <BaseBadge v-if="app.isMfaRequired" variant="warning" size="sm">
-              MFA
-            </BaseBadge>
-            <BaseBadge v-if="app.isSystem" variant="info" size="sm">
-              {{ t('applications.system') }}
-            </BaseBadge>
-          </div>
+              <p class="text-xs text-surface-600">
+                {{ app.redirectUris.length }} redirect URIs · {{ formatDate(app.createdAt) }}
+              </p>
 
-          <div class="text-xs text-surface-600">
-            {{ app.redirectUris.length }} redirect URIs · {{ formatDate(app.createdAt) }}
-          </div>
-
-          <div class="mt-3 pt-3 border-t border-surface-800/40 flex items-center justify-between">
-            <div class="flex items-center gap-3 text-xs">
-              <span
-                class="inline-flex items-center gap-1.5"
-                :class="(activity.get(app.id)?.online ?? 0) > 0 ? 'text-emerald-400' : 'text-surface-600'"
-                :title="t('applications.activity.online')"
-              >
-                <Activity class="w-3 h-3" />
-                {{ activity.get(app.id)?.online ?? 0 }}
-              </span>
-              <span class="text-surface-500">
-                {{ activity.get(app.id)?.last7dLogins ?? 0 }} · {{ t('applications.activity.last7d') }}
-              </span>
+              <div class="flex items-center justify-between gap-3 @lg:justify-end">
+                <div class="flex items-center gap-3 text-xs">
+                  <span
+                    class="inline-flex items-center gap-1.5"
+                    :class="(activity.get(app.id)?.online ?? 0) > 0 ? 'text-emerald-400' : 'text-surface-600'"
+                    :title="t('applications.activity.online')"
+                  >
+                    <Activity class="w-3 h-3" />
+                    {{ activity.get(app.id)?.online ?? 0 }}
+                  </span>
+                  <span class="text-surface-500">
+                    {{ activity.get(app.id)?.last7dLogins ?? 0 }} · {{ t('applications.activity.last7d') }}
+                  </span>
+                </div>
+                <Sparkline
+                  :values="activity.get(app.id)?.sparkline ?? []"
+                  :width="72"
+                  :height="20"
+                />
+              </div>
             </div>
-            <Sparkline
-              :values="activity.get(app.id)?.sparkline ?? []"
-              :width="72"
-              :height="20"
-            />
           </div>
         </div>
       </div>
@@ -387,6 +423,17 @@ function formatDate(iso: string) {
       :loading="deleteLoading"
       @confirm="handleDelete"
       @cancel="showDeleteConfirm = false"
+    />
+
+    <ConfirmDialog
+      :open="pendingDemoApp !== null"
+      :title="pendingDemoApp?.demoMode ? t('applications.goProduction') : t('applications.backToDemo')"
+      :message="pendingDemoApp?.demoMode ? t('applications.goProductionConfirm') : t('applications.backToDemoConfirm')"
+      :confirm-label="pendingDemoApp?.demoMode ? t('applications.goProduction') : t('applications.backToDemo')"
+      :dangerous="false"
+      :loading="demoLoading"
+      @confirm="toggleDemo"
+      @cancel="pendingDemoApp = null"
     />
   </AppLayout>
 </template>

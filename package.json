@@ -1,6 +1,6 @@
 {
     "name": "auth-service",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Self-hosted OAuth 2.1 / OIDC identity provider with multi-app RBAC, MFA, organizations and billing.",
     "license": "GPL-3.0-or-later",
     "repository": {
@@ -26,14 +26,12 @@
         "test:coverage": "vitest run --coverage",
         "test:watch": "vitest",
         "test:integration": "vitest run --config vitest.integration.config.ts",
-        "test:litellm": "docker run --rm --entrypoint python -v \"$PWD/litellm:/gateway:ro\" -v \"$PWD/tests/litellm:/tests:ro\" -e PYTHONDONTWRITEBYTECODE=1 ${LITELLM_IMAGE:-ghcr.io/berriai/litellm:v1.108.3} -m unittest discover -s /tests -v",
+        "test:litellm": "docker run --rm --entrypoint python -v \"$PWD/litellm:/gateway:ro\" -v \"$PWD/tests/litellm:/tests:ro\" -e PYTHONDONTWRITEBYTECODE=1 ${LITELLM_IMAGE:-ghcr.io/berriai/litellm:v1.108.8} -m unittest discover -s /tests -v",
         "test:e2e": "playwright test --config tests/e2e/playwright.config.ts",
         "test:e2e:ui": "playwright test --ui --config tests/e2e/playwright.config.ts",
         "test:e2e:docker": "docker compose -f tests/e2e/docker-compose.yml up --build --wait && playwright test --config tests/e2e/playwright.config.ts",
         "llm:setup": "tsx src/scripts/litellm-setup.ts",
         "llm:provision": "tsx src/scripts/litellm-provision.ts",
-        "llm:smoke": "tsx src/scripts/litellm-smoke.ts",
-        "llm:reconcile": "tsx src/scripts/litellm-reconcile.ts",
         "llm:export": "tsx src/scripts/litellm-export.ts",
         "llm:import": "tsx src/scripts/litellm-import.ts",
         "billing:reconcile": "tsx src/scripts/billing-reconcile.ts",
@@ -41,6 +39,7 @@
         "migrate:auth0": "tsx src/scripts/migrate.ts auth0",
         "migrate:keycloak": "tsx src/scripts/migrate.ts keycloak",
         "lint": "eslint .",
+        "bench": "tsx bench/bench.ts",
         "lint:fix": "eslint . --fix",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
@@ -64,6 +63,7 @@
         "@fastify/helmet": "^13.2.0",
         "@fastify/rate-limit": "^11.2.1",
         "@fastify/static": "^10.1.8",
+        "@modelcontextprotocol/sdk": "^1.32.2",
         "@simplewebauthn/server": "^13.3.3",
         "bcryptjs": "^3.0.3",
         "better-auth": "^1.7.15",
@@ -91,6 +91,7 @@
         "eslint-config-prettier": "^10.1.8",
         "husky": "^9.1.7",
         "lint-staged": "^17.6.0",
+        "pinia": "4.1.0",
         "pino-pretty": "^13.2.0",
         "prettier": "^3.9.10",
         "supertest": "^7.3.1",
@@ -99,6 +100,7 @@
         "typescript": "^6.0.3",
         "typescript-eslint": "^8.72.1",
         "vite": "^8.3.5",
-        "vitest": "^5.0.5"
+        "vitest": "^5.0.5",
+        "vue": "3.5.44"
     }
 }

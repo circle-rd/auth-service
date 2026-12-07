@@ -13,6 +13,10 @@ const AUTH_PAGES = [
   "two-factor.html",
   "select-org.html",
   "device.html",
+  "logout.html",
+  "consent.html",
+  "forgot-password.html",
+  "reset-password.html",
 ];
 
 // index.html used to point at /favicon.svg with no such file in the tree: the

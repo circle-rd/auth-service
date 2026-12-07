@@ -1,17 +1,21 @@
-import { loadProvisionEnv, provisionKey } from "./litellm-provision-lib.js";
+import { loadProvisionEnv, provisionKeys } from "./litellm-provision-lib.js";
+
+function describe(label: string, outcome: string): string {
+  if (outcome === "kept") return `✓ gateway ${label} key already in place\n`;
+  if (outcome === "reissued") return `✓ gateway ${label} key reissued\n`;
+  return `✓ gateway ${label} key issued\n`;
+}
 
 /**
- * One-shot: gives auth-service the gateway key it uses to keep one team per
- * application with LiteLLM support. Runs after the gateway is up (it needs the
- * master key from the setup state file) and is safe to run at every start.
+ * One-shot: gives auth-service its read-only gateway inventory key and
+ * reverse-relay its model management key. Runs after the gateway is up (it
+ * needs the master key from the setup state file) and is safe to run at every
+ * start.
  */
 async function main(): Promise<void> {
-  const outcome = await provisionKey(loadProvisionEnv());
-  process.stdout.write(
-    outcome === "kept"
-      ? "✓ gateway provisioning key already in place\n"
-      : "✓ gateway provisioning key issued\n",
-  );
+  const { inventory, relay } = await provisionKeys(loadProvisionEnv());
+  process.stdout.write(describe("inventory", inventory));
+  process.stdout.write(describe("relay", relay));
 }
 
 main().catch((err: unknown) => {

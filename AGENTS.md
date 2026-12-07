@@ -237,6 +237,9 @@ function.
 
 - **Target ≤ 500 lines per file** — default expectation.
 - **Hard limit 1000 lines** — must be split before merge, no exceptions.
+- **Exception: translation files** (`frontend/src/i18n/*.ts`) have no limit:
+  they are data, one file per language, and splitting them by key only makes
+  a missing translation harder to find.
 - Split by sub-domain, not by layer (`applications.ts` →
   `applications.ts` + `application-users.ts`, not `applications-helpers.ts`).
 
@@ -285,7 +288,7 @@ throw ERR.APP_001("Custom message", { field: "slug" });
 
 Adding a new code:
 1. Pick the right domain prefix (`AUTH_`, `APP_`, `PERM_`, `SUB_`, `CONS_`,
-   `WAL_`, `BIL_`, `USR_`, `ORG_`, `MAIL_`, `RATE_`, `SRV_`).
+   `WAL_`, `BIL_`, `USR_`, `ORG_`, `MAIL_`, `RATE_`, `SRV_`, `KEY_`).
 2. Take the next sequential number in that domain.
 3. Add the entry in `src/errors.ts` following the existing pattern.
 4. Document it in the specifications

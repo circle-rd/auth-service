@@ -1,41 +1,147 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { ERR } from "../errors.js";
 import { requireMachineScope } from "../services/machine-auth.js";
-import { resolveGatewayPlan } from "../services/litellm-plan.js";
-import { userParamsSchema } from "./wallet-schemas.js";
+import {
+  resolveGatewayKey,
+  touchGatewayKeyLastUsed,
+} from "../services/gateway-keys.js";
+import { listGatewayEntitlements } from "../services/gateway-inventory.js";
+import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.js";
+import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
+import { modelFactsBodySchema } from "../services/model-facts.js";
+import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
+import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
+import { signDecision } from "../services/resources/decision-token.js";
+import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 
-// The gateway asks once per request the user is not already cached for; the
-// global 600/min per-IP bucket would throttle it. The routes stay protected by a
-// machine token carrying the wallet scope they require.
 const INTERNAL_RATE_LIMIT = {
   rateLimit: { max: 6000, timeWindow: "1 minute" },
 };
 
-const planQuerySchema = z.object({
-  applicationSlug: z.string().min(1).max(64),
-});
+const INVENTORY_NOTIFY_RATE_LIMIT = {
+  rateLimit: { max: 60, timeWindow: "1 minute" },
+};
+
+const entitlementsBodySchema = z
+  .object({
+    token: z.string().min(20).max(8192),
+    pool: z.string().regex(POOL_PATTERN).optional(),
+  })
+  .strict();
+
+const personalKeyBodySchema = z.object({ key: z.string() }).strict();
 
 /**
- * Machine-to-machine API the gateway (LiteLLM) uses to turn a user's session
- * into the team of the plan they hold for the calling application.
+ * Machine-to-machine API the LiteLLM hook uses to resolve what a user may reach.
+ * The hook does not say who the user is or which application they came through:
+ * it forwards the user's access token and auth-service derives both, so a
+ * compromised gateway can only replay tokens it has already seen. The answer is
+ * limited to the application the token was issued to.
  */
 export async function gatewayInternalRoutes(
   fastify: FastifyInstance,
 ): Promise<void> {
-  // GET /api/internal/gateway/users/:userId/plan?applicationSlug=...
-  fastify.get(
-    "/users/:userId/plan",
+  fastify.post(
+    "/entitlements",
     { config: INTERNAL_RATE_LIMIT },
     async (req, reply) => {
-      await requireMachineScope(req.headers.authorization, "wallet:read");
-      const { userId } = userParamsSchema.parse(req.params);
-      const { applicationSlug } = planQuerySchema.parse(req.query);
-      const plan = await resolveGatewayPlan(userId, applicationSlug);
-      await reply.send(
-        plan
-          ? { plan: plan.planName, teamId: plan.teamId }
-          : { plan: null, teamId: null },
+      const machine = await requireMachineScope(
+        req.headers.authorization,
+        "gateway:entitlements:read",
       );
+      const { token, pool } = entitlementsBodySchema.parse(req.body);
+      const verified = await verifyBearerAccessToken(token);
+      if (!verified) throw ERR.AUTH_001("Invalid or expired access token");
+      if (verified.userId === null) {
+        throw ERR.AUTH_011("A user-bound access token is required");
+      }
+      const application = await loadSharingApplicationBySlug(verified.clientId);
+      if (!application) {
+        throw ERR.AUTH_011(
+          "The token was not issued to an application with resource sharing",
+        );
+      }
+      const caller = { id: application.id, slug: application.slug };
+      const { decisionId, expiresAt } = signDecision({
+        sub: verified.userId,
+        app: application.slug,
+        by: machine.clientId,
+        notAfter: verified.expiresAt,
+      });
+      await reply.send({
+        subjectId: verified.userId,
+        clientId: application.slug,
+        decisionId,
+        expiresAt: expiresAt.toISOString(),
+        ...(await listGatewayEntitlements(
+          verified.userId,
+          caller,
+          pool !== undefined ? { pool } : {},
+        )),
+      });
+    },
+  );
+
+  fastify.post(
+    "/personal-keys/entitlements",
+    { config: INTERNAL_RATE_LIMIT },
+    async (req, reply) => {
+      const machine = await requireMachineScope(
+        req.headers.authorization,
+        "gateway:entitlements:read",
+      );
+      const parsed = personalKeyBodySchema.safeParse(req.body);
+      if (!parsed.success) throw ERR.KEY_003();
+      const resolved = await resolveGatewayKey(parsed.data.key);
+      const entitlements = await listGatewayEntitlements(
+        resolved.userId,
+        resolved.caller,
+        resolved.pool !== null ? { pool: resolved.pool } : {},
+      );
+      await touchGatewayKeyLastUsed(resolved.keyId);
+      const { decisionId, expiresAt } = signDecision({
+        sub: resolved.userId,
+        app: resolved.caller.slug,
+        by: machine.clientId,
+        notAfter: null,
+        key: resolved.keyId,
+      });
+      await reply.send({
+        keyId: resolved.keyId,
+        subjectId: resolved.userId,
+        clientId: resolved.caller.slug,
+        decisionId,
+        expiresAt: expiresAt.toISOString(),
+        ...entitlements,
+      });
+    },
+  );
+
+  fastify.post(
+    "/model-facts",
+    { config: INTERNAL_RATE_LIMIT },
+    async (req, reply) => {
+      await requireMachineScope(
+        req.headers.authorization,
+        "gateway:model-facts:write",
+      );
+      const body = modelFactsBodySchema.parse(req.body);
+      await applyGatewayModelFacts(body, new Date());
+      await reply.status(204).send();
+    },
+  );
+
+  fastify.post(
+    "/inventory-changed",
+    { config: INVENTORY_NOTIFY_RATE_LIMIT },
+    async (req, reply) => {
+      await requireMachineScope(
+        req.headers.authorization,
+        "gateway:inventory:sync",
+      );
+      requestGatewayInventorySync();
+      await reply.status(202).send();
     },
   );
 }

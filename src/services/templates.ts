@@ -15,6 +15,7 @@
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withDemoBanner, withDemoBannerAfterSubtitle } from "./demo-mode.js";
 import { renderTemplateFile } from "./template-engine.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -34,12 +35,17 @@ export type PageName =
   | "select-org"
   | "two-factor"
   | "device"
+  | "logout"
+  | "consent"
+  | "forgot-password"
+  | "reset-password"
   | "error"
   | "complete-registration"
   | "accept-invitation"
   | "subscribe"
   | "invoices"
-  | "billing-usage";
+  | "billing-usage"
+  | "card";
 
 /**
  * Path of the post-verification confirmation page, and the flows it can report.
@@ -168,6 +174,12 @@ const ERROR_COPY: Record<
       "Your account is not allowed to use this application, so its billing is not shown. Ask an administrator for access.",
     badge: "No access",
   },
+  BILLING_INVALID_RETURN: {
+    heading: "Invalid return address",
+    subtitle:
+      "The address to return to after payment is not one this application registered. Start again from the application.",
+    badge: "Invalid request",
+  },
   server_error: {
     heading: "Something went wrong",
     subtitle:
@@ -206,6 +218,8 @@ export interface TemplateVars {
   authUrl: string;
   oauthQuery?: string;
   allowRegister?: boolean;
+  // Applications still in demo mode get the platform banner on every page.
+  demoMode?: boolean;
   organizationsJson?: string;
   // `socialProvidersJson` is what the page should show first (already narrowed
   // by last-used method on the login page); `socialProvidersAllJson` is the
@@ -220,6 +234,23 @@ export interface TemplateVars {
   appName?: string;
   logoUrl?: string;
   logoDarkUrl?: string;
+  // Calling relying-party identity, for pages that must name the application
+  // involved (`logout`, `consent`, `device`, password reset). Values always come
+  // from the applications table, never from the query string.
+  clientSlug?: string;
+  clientName?: string;
+  clientIconUrl?: string;
+  // Logout confirmation page state, filled by the end-session interceptor.
+  logoutState?: "confirm" | "success" | "error";
+  logoutHeading?: string;
+  logoutMessage?: string;
+  logoutNotice?: string;
+  logoutConfirmUrl?: string;
+  // Password-reset pages.
+  resetToken?: string;
+  resetError?: string;
+  // RFC 8628 success screen: how long before the tab attempts to close.
+  deviceAutoCloseSeconds?: number;
   // Machine-readable error, surfaced by the error page. `errorCode` doubles as
   // the key into ERROR_COPY; `errorDescription` is the provider-supplied text.
   errorCode?: string;
@@ -339,6 +370,18 @@ export function renderAuthPage(
     APP_NAME: vars.appName ?? "",
     LOGO_URL: vars.logoUrl ?? "",
     LOGO_DARK_URL: vars.logoDarkUrl ?? "",
+    CLIENT_SLUG: vars.clientSlug ?? vars.appSlug ?? "",
+    CLIENT_NAME: vars.clientName ?? "",
+    CLIENT_ICON_URL: vars.clientIconUrl ?? "",
+    LOGOUT_STATE: vars.logoutState ?? "",
+    LOGOUT_HEADING: vars.logoutHeading ?? "",
+    LOGOUT_MESSAGE: vars.logoutMessage ?? "",
+    LOGOUT_NOTICE: vars.logoutNotice ?? "",
+    LOGOUT_CONFIRM_URL:
+      vars.logoutConfirmUrl ?? "/api/auth/oauth2/end-session/confirm",
+    RESET_TOKEN: vars.resetToken ?? "",
+    RESET_ERROR: vars.resetError ?? "",
+    DEVICE_AUTO_CLOSE_SECONDS: vars.deviceAutoCloseSeconds ?? 5,
     ERROR_CODE: vars.errorCode ?? "",
     ERROR_DESCRIPTION: vars.errorDescription ?? "",
     EMAIL: vars.email ?? "",
@@ -358,5 +401,9 @@ export function renderAuthPage(
     ...errorCopy(vars.errorCode),
   };
 
-  return renderTemplateFile(path, it);
+  const html = renderTemplateFile(path, it);
+  if (vars.demoMode !== true) return html;
+  return page === "login"
+    ? withDemoBannerAfterSubtitle(html)
+    : withDemoBanner(html);
 }

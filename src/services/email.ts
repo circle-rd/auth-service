@@ -82,6 +82,18 @@ export async function sendEmailOtp(
   );
 }
 
+export async function sendOrganizationDomainUnverifiedEmail(
+  email: string,
+  args: { organizationName: string; domain: string },
+): Promise<void> {
+  await sendEmail(
+    "organization-domain-unverified",
+    email,
+    { email, ...args },
+    null,
+  );
+}
+
 export async function sendOrganizationInvitationEmail(
   email: string,
   args: {
@@ -106,6 +118,56 @@ export async function sendOrganizationInvitationEmail(
   );
 }
 
+export async function sendResourceInvitationEmail(
+  email: string,
+  args: {
+    url: string;
+    expiresInHours: number;
+    ownerAppName: string;
+    ownerAppSlug: string;
+    planName?: string | null;
+    resourceName?: string | null;
+    inviterName?: string;
+  },
+): Promise<void> {
+  await sendEmail(
+    "resource-invitation",
+    email,
+    {
+      url: args.url,
+      email,
+      expiresInHours: args.expiresInHours,
+      ownerAppName: args.ownerAppName,
+      planName: args.planName ?? "",
+      resourceName: args.resourceName ?? "",
+      inviterName: args.inviterName,
+    },
+    args.ownerAppSlug,
+  );
+}
+
+export async function sendApplicationAccessEmail(
+  email: string,
+  args: {
+    url: string;
+    appName: string;
+    appSlug: string;
+    inviterName?: string;
+  },
+): Promise<void> {
+  await sendEmail(
+    "application-access-granted",
+    email,
+    {
+      url: args.url,
+      email,
+      appName: args.appName,
+      inviterName: args.inviterName,
+    },
+    args.appSlug,
+  );
+}
+
 export async function sendRegistrationInvitationEmail(
   email: string,
   args: {
@@ -126,6 +188,19 @@ export async function sendRegistrationInvitationEmail(
     },
     appSlug ?? null,
   );
+}
+
+export async function sendAutoTopupDisabledEmail(
+  email: string,
+  args: {
+    reason:
+      "payment_failed" | "authentication_required" | "payment_method_removed";
+    /** The configured top-up amount, already formatted with its currency. */
+    amount: string;
+    url: string;
+  },
+): Promise<void> {
+  await sendEmail("wallet-auto-topup-disabled", email, { ...args, email });
 }
 
 // Re-export config getter for callers that wish to display the configured

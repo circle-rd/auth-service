@@ -46,7 +46,10 @@ vi.mock("../../middleware.js", () => ({
 vi.mock("../../services/oauth-tokens.js", () => ({
   revokeClientTokens: mockRevoke,
 }));
-vi.mock("../../services/event-bus.js", () => ({ publishEvent: mockPublish }));
+vi.mock("../../services/event-bus.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  publishEvent: mockPublish,
+}));
 
 const { applicationMachineScopesRoutes } =
   await import("./application-machine-scopes.js");
@@ -127,17 +130,25 @@ describe("PUT /:id/machine-scopes", () => {
     const res = await put([
       "wallet:read",
       "wallet:debit",
+      "tenants:provision",
       "wallet:read",
       "m2m",
     ]);
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
-      scopes: ["wallet:read", "wallet:debit", "m2m"],
+      scopes: ["wallet:read", "wallet:debit", "tenants:provision", "m2m"],
     });
     expect(state.updates).toEqual([
-      { clientCredentialsScopes: ["wallet:read", "wallet:debit", "m2m"] },
+      {
+        clientCredentialsScopes: [
+          "wallet:read",
+          "wallet:debit",
+          "tenants:provision",
+          "m2m",
+        ],
+      },
     ]);
-    expect(mockPublish).toHaveBeenCalledWith("application.changed");
+    expect(mockPublish).toHaveBeenCalledWith("application.changed", ["admin"]);
   });
 
   it("does not revoke tokens when scopes are only added", async () => {

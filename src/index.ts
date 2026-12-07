@@ -17,8 +17,18 @@ import { applications } from "./db/schema.js";
 import { isNotNull } from "drizzle-orm";
 import { buildServer } from "./server.js";
 import { logger } from "./logger.js";
-import { startLitellmReconciler } from "./services/litellm-sync.js";
+import { startGatewayInventorySync } from "./services/gateway-inventory-sync.js";
+import { ensureCatalogueApplication } from "./services/resources/catalogue-app.js";
+import { syncBuiltinSchemes } from "./services/resources/scheme-service.js";
+import { startResourceMonitoringRetention } from "./services/resources/usage.js";
+import { startResourceWebhookWorker } from "./services/resources/webhooks.js";
+import { closeRedisClient } from "./services/redis-client.js";
 import { startBillingMeterRetry } from "./services/billing/usage.js";
+import {
+  startAutoTopupSweeper,
+  startProviderSettlementSweeper,
+} from "./services/wallet/index.js";
+import { startAutoEnrollmentDomainMonitor } from "./services/organization-domains.js";
 import { ensureSigningKey } from "./compat/signing-keys.js";
 import { reconcileTokenAuthMethod } from "./compat/token-auth.js";
 
@@ -29,6 +39,10 @@ async function start(): Promise<void> {
     await runMigrations();
   }
   await bootstrap();
+  if (config.features.resourceSharing) {
+    await syncBuiltinSchemes();
+    await ensureCatalogueApplication();
+  }
   await ensureSigningKey();
   await reconcileTokenAuthMethod();
   if (config.compat.profile !== "default") {
@@ -79,8 +93,35 @@ async function start(): Promise<void> {
 
   await fastify.listen({ port: config.port, host: config.host });
   fastify.log.info(`auth-service listening on ${config.host}:${config.port}`);
-  startLitellmReconciler();
+  startGatewayInventorySync();
+  startResourceMonitoringRetention();
+  startResourceWebhookWorker();
   startBillingMeterRetry();
+  startAutoTopupSweeper();
+  startProviderSettlementSweeper();
+  const stopDomainMonitor = startAutoEnrollmentDomainMonitor();
+
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      void (async () => {
+        stopDomainMonitor();
+        try {
+          await fastify.close();
+        } catch (err) {
+          logger.error({ err }, "Failed to close the HTTP server");
+          process.exitCode = 1;
+        }
+        try {
+          await closeRedisClient();
+        } catch (err) {
+          logger.error({ err }, "Failed to close the Redis client");
+          process.exitCode = 1;
+        } finally {
+          process.exit();
+        }
+      })();
+    });
+  }
 }
 
 start().catch((err) => {

@@ -8,7 +8,10 @@
  */
 
 import { config } from "../../config.js";
+import { db } from "../../db/index.js";
+import { applications } from "../../db/schema.js";
 import { logger } from "../../logger.js";
+import { eq } from "drizzle-orm";
 import { renderEmail } from "../email-templates.js";
 import { NoopMailTransport } from "./noop-transport.js";
 import { SmtpTransport } from "./smtp-transport.js";
@@ -16,6 +19,15 @@ import { getCachedLogoAttachment, ensureLogoAttachmentWarmed } from "./logo.js";
 import type { MailTransport } from "./types.js";
 
 export type { MailAttachment, MailMessage, MailTransport } from "./types.js";
+
+async function isDemoApplication(slug: string): Promise<boolean> {
+  const [row] = await db
+    .select({ demoMode: applications.demoMode })
+    .from(applications)
+    .where(eq(applications.slug, slug))
+    .limit(1);
+  return row?.demoMode ?? false;
+}
 
 let cached: MailTransport | null = null;
 
@@ -81,6 +93,8 @@ export async function sendEmail(
     logoCid: logo?.cid ?? "",
     hasLogo: Boolean(logo),
     ...vars,
+    // Platform-imposed: a per-call value cannot hide the demo warning.
+    demoMode: appSlug ? await isDemoApplication(appSlug) : false,
   };
 
   const rendered = renderEmail(name, merged, appSlug, config.templatesDir);

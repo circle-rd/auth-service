@@ -2,10 +2,14 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderAuthPage } from "./templates.js";
 
 // The built-in login/register templates are used (no external templates dir).
 const NO_EXTERNAL_DIR = null;
+const BUILTIN_TEMPLATES_DIR = fileURLToPath(
+  new URL("../../templates", import.meta.url),
+);
 
 describe("renderAuthPage external volume without default/", () => {
   it("falls back to the built-in page when the volume only holds per-app overrides", () => {
@@ -406,7 +410,7 @@ describe("renderAuthPage", () => {
           appSlug: "",
           authUrl: "https://auth.example.com",
           appName: "Auth",
-          invitationKind: "organization",
+          invitationKind: "organization" as const,
           invitationId: "inv-1",
           targetName: "Acme & </script><img src=x>",
           email: "user@example.com",
@@ -464,5 +468,288 @@ describe("renderAuthPage", () => {
       expect(html).toContain('["google"]');
       expect(html).not.toContain("SOCIAL_PROVIDERS_ALL_JSON");
     });
+  });
+
+  describe("demo-mode login banner placement", () => {
+    it("renders after the subtitle and before the login card", () => {
+      const html = renderAuthPage(
+        "login",
+        {
+          actionUrl: "/api/auth/sign-in/email",
+          redirectTo: "/",
+          appSlug: "test-app",
+          authUrl: "https://auth.example.com",
+          demoMode: true,
+        },
+        "test-app",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      const subtitleStart = html.indexOf('id="subtitle"');
+      const subtitleEnd = html.indexOf("</p>", subtitleStart) + "</p>".length;
+      const bannerStart = html.indexOf("DEMO MODE");
+      const cardStart = html.indexOf('<div class="card">', subtitleEnd);
+
+      expect(subtitleStart).toBeGreaterThanOrEqual(0);
+      expect(bannerStart).toBeGreaterThan(subtitleEnd);
+      expect(cardStart).toBeGreaterThan(bannerStart);
+    });
+  });
+
+  describe("public journey templates", () => {
+    const base = {
+      actionUrl: "",
+      redirectTo: "/",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      clientSlug: "acme",
+      clientName: "Acme",
+      clientIconUrl: "https://cdn.example.com/acme.png",
+    };
+
+    it("renders the logout states without the plugin markup", () => {
+      const confirm = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "confirm",
+          logoutHeading: "Sign out?",
+          logoutMessage: "End this session?",
+          logoutConfirmUrl: "/api/auth/oauth2/end-session/confirm",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(confirm).toContain(
+        'action="/api/auth/oauth2/end-session/confirm"',
+      );
+      expect(confirm).toContain('value="confirm"');
+      expect(confirm).toContain("Acme");
+      expect(confirm).not.toContain("data-oidc-logout");
+
+      const success = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "success",
+          logoutHeading: "Signed out",
+          logoutMessage: "You have been signed out.",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(success).toContain("Signed out");
+      expect(success).toContain("Sign in again");
+
+      const error = renderAuthPage(
+        "logout",
+        {
+          ...base,
+          logoutState: "error",
+          logoutHeading: "Logout failed",
+          logoutMessage: "Try again.",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(error).toContain("Logout failed");
+      expect(error).toContain("Back to sign in");
+    });
+
+    it("renders the consent page with scopes", () => {
+      const html = renderAuthPage(
+        "consent",
+        {
+          ...base,
+          oauthQuery: "client_id=acme&scope=openid&sig=abc",
+          pageData: {
+            CONSENT_INVALID: false,
+            SCOPES: [
+              { id: "openid", label: "Verify your identity" },
+              { id: "profile", label: "Read your profile" },
+            ],
+          },
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+
+      expect(html).toContain("Authorization request");
+      expect(html).toContain("Verify your identity");
+      expect(html).toContain("Read your profile");
+      expect(html).toContain("/api/auth/oauth2/consent");
+    });
+
+    it("renders the password reset request and landing pages", () => {
+      const forgot = renderAuthPage(
+        "forgot-password",
+        { ...base, loginUrl: "/login" },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(forgot).toContain("Reset your password");
+      expect(forgot).toContain("/api/auth/request-password-reset");
+
+      const reset = renderAuthPage(
+        "reset-password",
+        {
+          ...base,
+          loginUrl: "/login",
+          resetToken: "token-123",
+          resetError: "",
+        },
+        "acme",
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(reset).toContain("Choose a new password");
+      expect(reset).toContain('id="reset-token" value="token-123"');
+      expect(reset).toContain("/api/auth/reset-password");
+    });
+
+    it("keeps passkey MFA inside the template flow", () => {
+      const login = renderAuthPage(
+        "login",
+        {
+          actionUrl: "/api/auth/sign-in/email",
+          redirectTo: "/",
+          appSlug: "acme",
+          authUrl: "https://auth.example.com",
+        },
+        null,
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(login).not.toContain("/auth?");
+      expect(login).toContain("/two-factor");
+
+      const twoFactor = renderAuthPage(
+        "two-factor",
+        {
+          actionUrl: "",
+          redirectTo: "/",
+          appSlug: "acme",
+          authUrl: "https://auth.example.com",
+        },
+        null,
+        BUILTIN_TEMPLATES_DIR,
+      );
+      expect(twoFactor).not.toContain("/auth?");
+      expect(twoFactor).toContain("/api/auth/mfa/passkey/options");
+      expect(twoFactor).toContain(
+        "/api/auth/mfa/passkey/verify-authentication",
+      );
+    });
+  });
+
+  function assertInlineScriptsParse(html: string): void {
+    const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
+    const scripts = Array.from(
+      withoutComments.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g),
+    );
+    for (const match of scripts) {
+      const source = match[1] ?? "";
+      if (!source.trim()) continue;
+      expect(() => new Function(source)).not.toThrow();
+    }
+  }
+
+  describe("application template sets", () => {
+    const apps = ["raiversed", "gine", "vandal-app", "mcp-central"];
+    const base = {
+      actionUrl: "/api/auth/sign-in/email",
+      redirectTo: "/",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      appName: "Acme",
+      logoUrl: "https://cdn.example.com/logo.svg",
+      logoDarkUrl: "https://cdn.example.com/logo-dark.svg",
+      email: "user@example.com",
+      oauthQuery: "client_id=acme&sig=abc",
+      clientSlug: "acme",
+      clientName: "Acme",
+      clientIconUrl: "https://cdn.example.com/acme.png",
+      logoutState: "confirm" as const,
+      logoutHeading: "Sign out?",
+      logoutMessage: "End this session?",
+      logoutConfirmUrl: "/api/auth/oauth2/end-session/confirm",
+      resetToken: "token-123",
+      resetError: "",
+      deviceAutoCloseSeconds: 5,
+      targetName: "Acme",
+      inviterName: "Ada",
+      invitationRole: "member",
+      sessionEmail: "user@example.com",
+      sessionMatches: true,
+      hasAccount: true,
+      acceptUrl: "/api/invitations/accept",
+      socialUrl: "/api/invitations/social",
+      invitationToken: "invite-token",
+      invitationKind: "organization" as const,
+      invitationId: "invite-id",
+      pageData: {
+        SCOPES: [{ id: "openid", label: "Verify your identity" }],
+        CONSENT_INVALID: false,
+        CARD: null,
+        CARD_AVAILABLE: true,
+        APPLICATION_ID: "app-1",
+        APPLICATION_NAME: "Acme",
+        BILLING_PORTAL_AVAILABLE: false,
+        PLANS: [],
+        FEATURES: [],
+        HAS_FEATURES: false,
+        INVOICES: [],
+        HAS_INVOICES: false,
+        NEXT_CURSOR: null,
+        LOCALE: "en",
+        PERIOD_START: "2026-01-01",
+        RETURN_TO: "",
+        ALLOW_REGISTER: true,
+      },
+    };
+
+    const pages = [
+      "login",
+      "register",
+      "two-factor",
+      "device",
+      "verify-email",
+      "email-verified",
+      "select-org",
+      "complete-registration",
+      "accept-invitation",
+      "error",
+      "logout",
+      "consent",
+      "forgot-password",
+      "reset-password",
+      "subscribe",
+      "invoices",
+      "billing-usage",
+      "card",
+    ] as const;
+
+    for (const app of apps) {
+      for (const page of pages) {
+        it(`renders ${app}/${page}`, () => {
+          const html = renderAuthPage(page, base, app, BUILTIN_TEMPLATES_DIR);
+          expect(html.length).toBeGreaterThan(100);
+          assertInlineScriptsParse(html);
+          if (page === "login") {
+            expect(html).not.toContain("/auth?");
+            expect(html).toContain("/two-factor");
+          }
+          if (page === "two-factor") {
+            expect(html).not.toContain("/auth?");
+            expect(html).not.toContain("redirectAfterMfa");
+            expect(html).toContain("/api/auth/mfa/passkey/options");
+            expect(html).toContain(
+              "/api/auth/mfa/passkey/verify-authentication",
+            );
+          }
+          if (page === "device") {
+            expect(html).toContain("showSuccess");
+            expect(html).toContain("AUTO_CLOSE_SECONDS");
+          }
+        });
+      }
+    }
   });
 });

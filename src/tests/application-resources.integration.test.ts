@@ -13,7 +13,7 @@ import { createTestApp } from "./helpers/app.js";
 import { db } from "../db/index.js";
 import { oauthClientResource } from "../db/auth-schema.js";
 import { eq } from "drizzle-orm";
-import { cleanDb } from "./helpers/db.js";
+import { cleanDb, ensureUser } from "./helpers/db.js";
 import { makeSuperadminSession } from "./helpers/auth.js";
 import { auth } from "../auth.js";
 
@@ -42,6 +42,7 @@ beforeEach(async () => {
       ReturnType<typeof auth.api.getSession>
     >,
   );
+  await ensureUser("superadmin-1", "superadmin");
 });
 
 async function createApplication(payload: Record<string, unknown>) {

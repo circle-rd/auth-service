@@ -21,7 +21,7 @@ import {
 } from "../db/schema.js";
 import { oauthClient, user as userTable } from "../db/auth-schema.js";
 import { and, eq } from "drizzle-orm";
-import { cleanDb } from "./helpers/db.js";
+import { cleanDb, ensureUser } from "./helpers/db.js";
 import { makeAdminSession, makeSuperadminSession } from "./helpers/auth.js";
 import { auth } from "../auth.js";
 import { reconcileTokenAuthMethod } from "../compat/token-auth.js";
@@ -65,6 +65,7 @@ function asAdmin() {
 
 async function createApp(slug = "test-app") {
   asAdmin();
+  await ensureUser("superadmin-1", "superadmin");
   const res = await app.inject({
     method: "POST",
     url: "/",
@@ -83,6 +84,11 @@ async function createAppAs(
   slug: string,
 ): Promise<string> {
   vi.spyOn(auth.api, "getSession").mockResolvedValue(session);
+  if (!session) throw new Error("createAppAs requires a session");
+  await ensureUser(
+    session.user.id,
+    (session.user as { role?: string | null }).role ?? "user",
+  );
   const res = await app.inject({
     method: "POST",
     url: "/",
@@ -139,10 +145,11 @@ describe("applicationRoutes integration", () => {
       .select()
       .from(appRoles)
       .where(eq(appRoles.applicationId, body.application.id));
-    expect(roles).toHaveLength(2);
+    expect(roles).toHaveLength(3);
     const roleNames = roles.map((r) => r.name).sort();
-    expect(roleNames).toEqual(["admin", "user"]);
+    expect(roleNames).toEqual(["admin", "guest", "user"]);
     expect(roles.find((r) => r.name === "user")?.isDefault).toBe(true);
+    expect(roles.find((r) => r.name === "guest")?.isDefault).toBe(false);
 
     // Verify default plan was created
     const plans = await db
@@ -166,11 +173,13 @@ describe("applicationRoutes integration", () => {
       "consumption:read",
       "consumption:write",
       "m2m",
+      "resources:validate",
     ]);
   });
 
   it("POST / → a public app has no machine scope", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     await app.inject({
       method: "POST",
       url: "/",
@@ -181,6 +190,91 @@ describe("applicationRoutes integration", () => {
       .from(oauthClient)
       .where(eq(oauthClient.clientId, "pub-scopes"));
     expect(client?.scopes).toEqual([]);
+  });
+
+  it("POST / starts in demo mode and only a PATCH switches it to production", async () => {
+    const created = await createApp("demo-flag");
+    expect(created.statusCode).toBe(201);
+    const id = created.json<{ application: { id: string } }>().application.id;
+    expect(
+      created.json<{ application: { demoMode: boolean } }>().application.demoMode,
+    ).toBe(true);
+
+    const production = await app.inject({
+      method: "PATCH",
+      url: `/${id}`,
+      payload: { demoMode: false },
+    });
+    expect(production.statusCode).toBe(200);
+    expect(
+      production.json<{ application: { demoMode: boolean } }>().application
+        .demoMode,
+    ).toBe(false);
+
+    const [row] = await db
+      .select({ demoMode: applications.demoMode })
+      .from(applications)
+      .where(eq(applications.id, id));
+    expect(row?.demoMode).toBe(false);
+  });
+
+  it("POST and PATCH / round-trip the per-application resource sharing flag", async () => {
+    asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
+    const created = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: {
+        name: "Sharing App",
+        slug: "sharing-app",
+        isPublic: false,
+        resourceSharingEnabled: true,
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const createdBody = created.json<{
+      application: { id: string; resourceSharingEnabled: boolean };
+    }>();
+    expect(createdBody.application.resourceSharingEnabled).toBe(true);
+
+    const id = createdBody.application.id;
+    const read = await app.inject({ method: "GET", url: `/${id}` });
+    expect(
+      read.json<{ application: { resourceSharingEnabled: boolean } }>()
+        .application.resourceSharingEnabled,
+    ).toBe(true);
+
+    const disabled = await app.inject({
+      method: "PATCH",
+      url: `/${id}`,
+      payload: { resourceSharingEnabled: false },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect(
+      disabled.json<{ application: { resourceSharingEnabled: boolean } }>()
+        .application.resourceSharingEnabled,
+    ).toBe(false);
+
+    // A patch omitting the flag must not reset it to the create-time default.
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/${id}`,
+      payload: { name: "Renamed Sharing App" },
+    });
+    expect(
+      renamed.json<{ application: { resourceSharingEnabled: boolean } }>()
+        .application.resourceSharingEnabled,
+    ).toBe(false);
+
+    const defaulted = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { name: "Plain App", slug: "plain-app", isPublic: false },
+    });
+    expect(
+      defaulted.json<{ application: { resourceSharingEnabled: boolean } }>()
+        .application.resourceSharingEnabled,
+    ).toBe(false);
   });
 
   it("POST / → 409 on duplicate slug", async () => {
@@ -197,6 +291,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → public app has no clientSecret", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const res = await app.inject({
       method: "POST",
       url: "/",
@@ -209,6 +304,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → stores PKCE and token endpoint authentication settings", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const res = await app.inject({
       method: "POST",
       url: "/",
@@ -249,6 +345,7 @@ describe("applicationRoutes integration", () => {
 
   it("POST / → public clients cannot disable PKCE or choose a secret auth method", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const noPkce = await app.inject({
       method: "POST",
       url: "/",
@@ -312,6 +409,7 @@ describe("applicationRoutes integration", () => {
 
   it("PATCH /:id → an explicit token auth choice survives reconciliation", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const created = await app.inject({
       method: "POST",
       url: "/",
@@ -347,6 +445,7 @@ describe("applicationRoutes integration", () => {
 
   it("PATCH /:id → public clients cannot disable PKCE", async () => {
     asAdmin();
+    await ensureUser("superadmin-1", "superadmin");
     const created = await app.inject({
       method: "POST",
       url: "/",

@@ -1,7 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+  readdirSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderEmail, resolveEmailTemplate } from "./email-templates.js";
 
 describe("renderEmail", () => {
@@ -217,6 +225,27 @@ subject: Tenant A magic link
     ["change-email", { newEmail: "new@example.com", expiresInHours: 1 }],
     ["org-invitation", { inviterName: "Ada", orgName: "Acme", role: "admin" }],
     ["registration-invitation", { inviterName: "Ada", expiresInHours: 72 }],
+    [
+      "wallet-auto-topup-disabled",
+      { reason: "payment_failed", amount: "€10.00" },
+    ],
+    [
+      "application-access-granted",
+      {
+        inviterName: "Ada",
+        appName: "App A",
+      },
+    ],
+    [
+      "resource-invitation",
+      {
+        inviterName: "Ada",
+        expiresInHours: 72,
+        ownerAppName: "App A",
+        planName: "free",
+        resourceName: "Model A",
+      },
+    ],
   ] as const)("renders the built-in %s template", (name, vars) => {
     const out = renderEmail(
       name,
@@ -266,3 +295,59 @@ from: foo@bar
     );
   });
 });
+
+const applicationEmailSets = (() => {
+  const root = fileURLToPath(new URL("../../templates", import.meta.url));
+  const cases: Array<{ app: string; file: string }> = [];
+  for (const app of ["raiversed", "gine", "vandal-app", "mcp-central"]) {
+    const dir = join(root, app, "emails");
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir)) {
+      if (file.endsWith(".eml")) cases.push({ app, file });
+    }
+  }
+  return { root, cases };
+})();
+
+// Per-app template sets are gitignored (local branding only); skip when absent (e.g. CI).
+describe.skipIf(applicationEmailSets.cases.length === 0)(
+  "application email sets",
+  () => {
+    const root = applicationEmailSets.root;
+    const vars = {
+      appName: "Acme",
+      appSlug: "acme",
+      authUrl: "https://auth.example.com",
+      supportEmail: "support@example.com",
+      logoUrl: "",
+      hasLogo: false,
+      logoCid: "",
+      url: "https://auth.example.com/action",
+      email: "user@example.com",
+      newEmail: "new@example.com",
+      otp: "123456",
+      expiresInHours: 24,
+      expiresInMinutes: 10,
+      inviterName: "Ada",
+      organizationName: "Acme Org",
+      orgName: "Acme Org",
+      domain: "example.com",
+      role: "member",
+      ownerAppName: "Acme",
+      resourceName: "Project",
+      planName: "Pro",
+      amount: "$10",
+      reason: "card_declined",
+      type: "invitation",
+    };
+
+    for (const { app, file } of applicationEmailSets.cases) {
+      it(`renders ${app}/${file}`, () => {
+        const out = renderEmail(file.slice(0, -4), vars, app, root);
+        expect(out.subject.length).toBeGreaterThan(0);
+        expect(out.html.length).toBeGreaterThan(100);
+        expect(out.text.length).toBeGreaterThan(20);
+      });
+    }
+  },
+);

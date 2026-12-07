@@ -61,6 +61,35 @@ const routes = [
     meta: { requiresAdmin: true },
   },
   {
+    // `/catalogue` alone resolves to the last visited application (see the shell).
+    path: '/catalogue',
+    component: () => import('@/views/share/CatalogueShell.vue'),
+    meta: { requiresAdmin: false },
+    children: [
+      {
+        path: ':appId/dashboard',
+        name: 'catalogue-dashboard',
+        component: () => import('@/views/share/CatalogueDashboardView.vue'),
+      },
+      {
+        path: ':appId/types/:scheme',
+        name: 'catalogue-type',
+        component: () => import('@/views/share/CatalogueTypeView.vue'),
+      },
+      {
+        path: ':appId/manage',
+        name: 'catalogue-manage',
+        component: () => import('@/views/share/CatalogueManageView.vue'),
+      },
+    ],
+  },
+  {
+    path: '/resource-invitation',
+    name: 'resource-invitation',
+    component: () => import('@/views/share/ResourceInvitationView.vue'),
+    meta: { requiresAdmin: false },
+  },
+  {
     path: '/configuration',
     name: 'configuration',
     component: () => import('@/views/ConfigurationView.vue'),
@@ -191,7 +220,9 @@ router.beforeEach(async (to) => {
   const isPublic = to.meta.isPublic === true;
 
   if (!auth.user && !isPublic) {
-    return { name: 'login' };
+    // Keep the whole target, not just its name: invitation links carry a
+    // one-time token in the query that must survive the sign-in detour.
+    return { name: 'login', query: { redirectTo: to.fullPath } };
   }
 
   // Someone already signed in has nothing to do on the sign-in page. An OAuth

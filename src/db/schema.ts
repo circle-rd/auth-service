@@ -14,6 +14,7 @@ import {
   primaryKey,
   check,
 } from "drizzle-orm/pg-core";
+import { organization, user } from "./auth-schema.js";
 
 // ── Applications ──────────────────────────────────────────────────────────────
 export const applications = pgTable(
@@ -33,6 +34,21 @@ export const applications = pgTable(
     // default). `delegated`: the service serves the subscribe, invoices and
     // billing-usage pages for it. The application keeps its own UI otherwise.
     billingMode: text("billing_mode").notNull().default("none"),
+    resourceSharingEnabled: boolean("resource_sharing_enabled")
+      .notNull()
+      .default(false),
+    // Lets the application's users create and join teams through the SDK.
+    teamsEnabled: boolean("teams_enabled").notNull().default(false),
+    // Receives a `read` grant on every relay model when it is declared, so the
+    // owner can use it there at once. The owner can revoke the grant.
+    autoShareRelayModels: boolean("auto_share_relay_models")
+      .notNull()
+      .default(false),
+    // Public endpoint auth-service POSTs signed resource-sharing events to.
+    resourceWebhookUrl: text("resource_webhook_url"),
+    // AES-256-GCM ciphertext of the HMAC secret; never logged or returned
+    // outside the admin application view.
+    resourceWebhookSecret: text("resource_webhook_secret"),
     allowedScopes: text("allowed_scopes")
       .array()
       .notNull()
@@ -43,6 +59,25 @@ export const applications = pgTable(
     // sign-in) provisioned by scripts: hidden from the admin list by default and
     // not deletable.
     isSystem: boolean("is_system").notNull().default(false),
+    // First-party applications count their gateway traffic as application usage.
+    // External IDEs and third-party clients are not internal: their usage is
+    // reported as direct calls. Existing rows are migrated to true manually.
+    isInternal: boolean("is_internal").notNull().default(false),
+    // Demo applications are flagged as such on their sign-in pages and e-mails.
+    // Every application starts in demo; only an administrator switches it to
+    // production.
+    demoMode: boolean("demo_mode").notNull().default(true),
+    // Platform roles this application's machine client may grant or revoke
+    // (`users:roles:grant`). Superadmin-set; capped by `GRANTABLE_ROLES`.
+    grantableRoles: text("grantable_roles").array().notNull().default([]),
+    // Set while the platform keeps the application suspended: the owner cannot
+    // re-enable it, only the platform lifts the suspension.
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    // Account that created the application, as organizations record theirs.
+    // Nullable: applications provisioned by scripts have no creator.
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     url: text("url"),
     // RFC 8707 resource identifiers (other applications' URLs, e.g. LiteLLM)
     // this application may request access tokens for.
@@ -64,9 +99,65 @@ export const applications = pgTable(
   },
   (t) => [
     uniqueIndex("applications_slug_idx").on(t.slug),
+    index("applications_created_by_idx").on(t.createdBy),
+    // `u-` is the namespace of user-owned resources, so no slug may use it.
+    check("applications_slug_namespace_check", sql`${t.slug} !~ '^u-'`),
     check(
       "applications_billing_mode_check",
       sql`${t.billingMode} IN ('none', 'delegated')`,
+    ),
+  ],
+);
+
+// Per-user limits an operator or a trusted machine client adjusts. A missing
+// row means the instance default applies.
+export const userLimits = pgTable(
+  "user_limits",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: integer("value").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.key] }),
+    check("user_limits_key_check", sql`${t.key} IN ('max_demo_apps')`),
+    check("user_limits_value_check", sql`${t.value} >= 0`),
+  ],
+);
+
+// Audit of the privileged changes a machine client makes (roles, limits,
+// application state). The caller is the client id at the time of the call.
+export const machineActionEvents = pgTable(
+  "machine_action_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    applicationId: uuid("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    clientId: text("client_id").notNull(),
+    action: text("action").notNull(),
+    subjectType: text("subject_type").notNull(),
+    subjectId: text("subject_id").notNull(),
+    detail: jsonb("detail").notNull().default({}),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("machine_action_events_subject_idx").on(
+      t.subjectType,
+      t.subjectId,
+      t.createdAt,
+    ),
+    check(
+      "machine_action_events_subject_type_check",
+      sql`${t.subjectType} IN ('user', 'application')`,
     ),
   ],
 );
@@ -165,6 +256,46 @@ export const userAppRoles = pgTable(
       .notNull(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.applicationId, t.roleId] })],
+);
+
+// ── App Delegations ───────────────────────────────────────────────────────────
+// Explicit, least-privilege owner administration for users who are not members
+// of the application's built-in `admin` role. An `admin` role membership is the
+// application's initial owner representation and implies every permission; a
+// delegation row grants exactly one owner permission.
+export const appDelegations = pgTable(
+  "app_delegation",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    permission: text("permission").notNull(),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("app_delegation_user_app_permission_idx").on(
+      t.userId,
+      t.applicationId,
+      t.permission,
+    ),
+    index("app_delegation_lookup_idx").on(t.userId, t.applicationId, t.status),
+    check(
+      "app_delegation_permission_check",
+      sql`${t.permission} IN ('resources:read', 'resources:manage', 'grants:manage')`,
+    ),
+    check(
+      "app_delegation_status_check",
+      sql`${t.status} IN ('active', 'revoked')`,
+    ),
+  ],
 );
 
 // ── Subscription Plans ────────────────────────────────────────────────────────
@@ -432,6 +563,35 @@ export const registrationInvitations = pgTable(
   ],
 );
 
+// ── Team invitation tokens ────────────────────────────────────────────────────
+// A team owner issues a shareable token; redeeming it adds the caller to the
+// team as a `member`. Only the SHA-256 (base64url) of the token is stored, and
+// at most one token per team is active: issuing a new one revokes the previous.
+export const teamInvitationTokens = pgTable(
+  "team_invitation_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("team_invitation_tokens_token_hash_idx").on(t.tokenHash),
+    uniqueIndex("team_invitation_tokens_active_idx")
+      .on(t.organizationId)
+      .where(sql`${t.revokedAt} is null`),
+  ],
+);
+
 // ── Stripe Events ─────────────────────────────────────────────────────────────
 // Idempotency ledger keyed by the Stripe event id. A webhook event is recorded
 // before it is handled; Stripe's at-least-once retries are then deduplicated
@@ -469,6 +629,44 @@ export const billingCustomers = pgTable(
     check(
       "billing_customers_owner_type_check",
       sql`${t.ownerType} IN ('user', 'org')`,
+    ),
+  ],
+);
+
+// ── Billing payment methods (read cache) ─────────────────────────────────────
+// The single card an owner has saved with Stripe, kept as display data only
+// (brand, last four digits, expiry). Stripe holds the card itself; the owner is
+// polymorphic and carries no FK, like `billing_customers`.
+export const billingPaymentMethods = pgTable(
+  "billing_payment_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerType: text("owner_type").notNull(),
+    ownerId: text("owner_id").notNull(),
+    stripePaymentMethodId: text("stripe_payment_method_id").notNull(),
+    brand: text("brand").notNull(),
+    last4: text("last4").notNull(),
+    expMonth: integer("exp_month").notNull(),
+    expYear: integer("exp_year").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("billing_payment_methods_owner_idx").on(t.ownerType, t.ownerId),
+    uniqueIndex("billing_payment_methods_stripe_idx").on(
+      t.stripePaymentMethodId,
+    ),
+    check(
+      "billing_payment_methods_owner_type_check",
+      sql`${t.ownerType} IN ('user', 'org')`,
+    ),
+    check(
+      "billing_payment_methods_last4_check",
+      sql`${t.last4} ~ '^[0-9]{4}$'`,
     ),
   ],
 );
@@ -707,6 +905,50 @@ export const walletAccountEvents = pgTable(
     check(
       "wallet_account_events_action_check",
       sql`${t.action} IN ('unlimited_enabled', 'unlimited_disabled')`,
+    ),
+  ],
+);
+
+// ── Wallet Auto Top-up ────────────────────────────────────────────────────────
+// Opt-in automatic purchase of credit when the balance runs low. One row per
+// account. The payment method reference is dropped whenever the option is
+// turned off: re-enabling is a fresh consent. `last_attempt_at` doubles as the
+// claim that keeps two concurrent triggers from charging twice.
+export const walletAutoTopups = pgTable(
+  "wallet_auto_topups",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => walletAccounts.id, { onDelete: "restrict" }),
+    enabled: boolean("enabled").notNull().default(false),
+    amountCents: integer("amount_cents").notNull(),
+    stripePaymentMethodId: text("stripe_payment_method_id"),
+    // Why the option was turned off by the system; null when it never was or
+    // when the user turned it off.
+    disabledReason: text("disabled_reason"),
+    lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
+    // True from the claim of a charge until its credit lands (or it fails): a
+    // charge whose webhook is late must not be repeated.
+    chargePending: boolean("charge_pending").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("wallet_auto_topups_account_idx").on(t.accountId),
+    index("wallet_auto_topups_payment_method_idx").on(t.stripePaymentMethodId),
+    check("wallet_auto_topups_amount_check", sql`${t.amountCents} > 0`),
+    check(
+      "wallet_auto_topups_reason_check",
+      sql`${t.disabledReason} IS NULL OR ${t.disabledReason} IN ('payment_failed', 'authentication_required', 'payment_method_removed')`,
+    ),
+    check(
+      "wallet_auto_topups_enabled_check",
+      sql`NOT ${t.enabled} OR ${t.stripePaymentMethodId} IS NOT NULL`,
     ),
   ],
 );

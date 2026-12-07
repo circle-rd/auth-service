@@ -34,3 +34,19 @@ export function usdToMicroEur(costUsd: string, pricing: UsdPricing): bigint {
   const priced = (numerator + denominator - 1n) / denominator;
   return priced > 0n ? priced : 1n;
 }
+
+/**
+ * Provider earnings exclude the platform margin and are rounded half up. The
+ * result may be zero for a cost below half a micro-euro: only the payout leaves
+ * a fixed euro behind, so no cent rounding is applied here.
+ */
+export function providerEarningsMicroEur(
+  costUsd: string,
+  usdToEurRate: string,
+): bigint {
+  const cost = parseDecimal(costUsd);
+  const rate = parseDecimal(usdToEurRate);
+  const numerator = cost.units * rate.units * MICRO_PER_EUR;
+  const denominator = 10n ** BigInt(cost.scale + rate.scale);
+  return (numerator + denominator / 2n) / denominator;
+}

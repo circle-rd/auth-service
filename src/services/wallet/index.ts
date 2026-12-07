@@ -13,6 +13,16 @@ export {
 export type { TopupOptions } from "./checkout.js";
 export { handleWalletStripeEvent } from "./stripe-events.js";
 export {
+  disableAutoTopup,
+  enableAutoTopup,
+  getAutoTopupView,
+} from "./auto-topup.js";
+export type { AutoTopupView, EnableAutoTopupResult } from "./auto-topup.js";
+export {
+  startAutoTopupSweeper,
+  triggerAutoTopup,
+} from "./auto-topup-charge.js";
+export {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
   listWalletTransactions,
@@ -26,6 +36,13 @@ export {
   updatePricingSettings,
 } from "./pricing-settings.js";
 export { recordUsage } from "./usage.js";
+export {
+  previousMonthKey,
+  prepareProviderPayout,
+  settleProviderMonth,
+  startProviderSettlementSweeper,
+} from "./provider-settlement.js";
+export type { ProviderSettlementResult } from "./provider-settlement.js";
 export { listGatewayUsage } from "./reconciliation.js";
 export {
   getAdminWalletStats,

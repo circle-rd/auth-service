@@ -34,6 +34,26 @@ export interface TopupOptions {
   currency: 'eur'
   minCents: number
   maxCents: number
+  /** Terms linked next to the automatic top-up consent, when the operator set one. */
+  autoTopupTermsUrl: string | null
+}
+
+export type AutoTopupDisabledReason =
+  'payment_failed' | 'authentication_required' | 'payment_method_removed'
+
+export interface AutoTopup {
+  enabled: boolean
+  amountCents: number | null
+  /** When the last automatic top-up was credited. */
+  lastTopupAt: string | null
+  /** Why the system turned the option off, until the user acts again. */
+  disabledReason: AutoTopupDisabledReason | null
+}
+
+export interface AutoTopupUpdate {
+  autoTopup: AutoTopup
+  /** Stripe page that saves a card first; the option turns on once it is saved. */
+  setupUrl: string | null
 }
 
 export interface WalletDailyPoint {
@@ -56,6 +76,15 @@ export interface WalletKindEntry {
   count: number
 }
 
+export interface WalletOriginEntry {
+  origin: 'application' | 'direct'
+  applicationId: string | null
+  name: string | null
+  slug: string | null
+  amount: string
+  count: number
+}
+
 export interface WalletModelEntry {
   /** Model name; `mcp` for tool calls, `other` when the gateway did not report one. */
   model: string
@@ -72,6 +101,7 @@ export interface WalletSpendDay {
   amount: string
   count: number
   byApplication: WalletBreakdownEntry[]
+  byOrigin?: WalletOriginEntry[]
   byModel: WalletModelEntry[]
 }
 
@@ -83,6 +113,7 @@ export interface UserSpendStats {
   calls: number
   series: WalletDailyPoint[]
   byApplication: WalletBreakdownEntry[]
+  byOrigin?: WalletOriginEntry[]
   byKind: WalletKindEntry[]
   byModel: WalletModelEntry[]
   /** Per-day breakdown, the granularity the wallet views show by default. */
@@ -164,4 +195,17 @@ export interface PricingResponse {
   /** Null when nobody has set the exchange rate: usage is refused until then. */
   current: PricingSettings | null
   history: PricingChange[]
+}
+
+/** The single card saved with Stripe: display data only, never the full number. */
+export interface SavedCard {
+  brand: string
+  last4: string
+  expMonth: number
+  expYear: number
+}
+
+export interface SavedCardState {
+  available: boolean
+  card: SavedCard | null
 }

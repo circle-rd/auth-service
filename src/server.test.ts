@@ -86,8 +86,12 @@ vi.mock("../routes/admin/sessions.js", () => ({
 vi.mock("../routes/admin/stats.js", () => ({
   statsRoutes: notFoundRoutes().statsRoutes,
 }));
-vi.mock("../routes/admin/events.js", () => ({
+vi.mock("../routes/events.js", () => ({
   eventsRoutes: notFoundRoutes().eventsRoutes,
+}));
+vi.mock("../services/presence.js", () => ({
+  startPresenceWatcher: () => () => undefined,
+  countOnlineUsers: async () => 0,
 }));
 vi.mock("../services/event-bus.js", () => ({
   createEventBus: async () => ({
@@ -213,6 +217,39 @@ describe("OIDC discovery CORS", () => {
     // The application origin is not a dashboard origin (CORS_ORIGINS), so the
     // CORS plugin must not echo it — and must not fall back to `*` either.
     expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
+
+describe("JWKS response headers", () => {
+  let app: Awaited<ReturnType<typeof buildServer>>;
+
+  beforeAll(async () => {
+    app = await buildServer();
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("serves the key set with a short public cache policy", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/auth/jwks",
+    });
+
+    // BetterAuth is stubbed in this file: assert the policy the hook sets,
+    // independent of the handler's body.
+    expect(res.headers["cache-control"]).toBe("public, max-age=60");
+  });
+
+  it("leaves unrelated auth routes alone", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/auth/get-session",
+    });
+
+    expect(res.headers["cache-control"]).toBeUndefined();
   });
 });
 

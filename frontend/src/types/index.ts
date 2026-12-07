@@ -7,12 +7,18 @@ export interface User {
   createdAt: string
   updatedAt: string
   twoFactorEnabled: boolean | null
-  role: 'superadmin' | 'admin' | 'user' | null
+  role: 'superadmin' | 'admin' | 'developer' | 'user' | null
   banned: boolean | null
   banReason: string | null
   banExpires: string | null
   isMfaRequired: boolean | null
   phone: string | null
+  phoneVerified?: boolean
+  phoneVerifiedAt?: string | null
+  phoneVerificationMethod?: string | null
+  ageVerified?: boolean
+  ageVerifiedAt?: string | null
+  ageVerificationMethod?: string | null
   firstName?: string | null
   lastName?: string | null
   username?: string | null
@@ -105,13 +111,27 @@ export interface Application {
   skipConsent: boolean
   isMfaRequired: boolean
   allowRegister: boolean
+  /** Demo applications are flagged on their auth pages and e-mails; only administrators switch them to production. */
+  demoMode: boolean
   /** `delegated`: Auth Service serves the subscribe, invoices and usage pages of the app. */
   billingMode: 'none' | 'delegated'
+  /** Per-application owner sharing switch; effective only with the global flag. */
+  resourceSharingEnabled: boolean
+  /** Lets the application's users create and join teams through the SDK. */
+  teamsEnabled: boolean
+  /** Receives a read grant on every relay model when it is declared; needs resource sharing. */
+  autoShareRelayModels: boolean
+  /** Endpoint auth-service POSTs signed resource-sharing events to. */
+  resourceWebhookUrl: string | null
+  /** HMAC secret of the webhook, admin-only. */
+  resourceWebhookSecret: string | null
   allowedScopes: string[]
   redirectUris: string[]
   isPublic: boolean
   /** Infrastructure application (provisioned by scripts): hidden by default, not deletable. */
   isSystem: boolean
+  /** First-party application: its gateway usage is grouped under the app in reports. */
+  isInternal: boolean
   url: string | null
   /** Protected resources (other applications' URLs) this app may request tokens for. */
   allowedResources: string[]
@@ -303,6 +323,14 @@ export interface Organization {
   slug: string
   logo: string | null
   domain?: string | null
+  domainVerificationToken?: string | null
+  domainVerifiedAt?: string | null
+  domainLastCheckedAt?: string | null
+  autoEnrollEnabled?: boolean
+  /** Created through the SDK: a team, as opposed to a company. */
+  team: boolean
+  /** Public teams are discoverable and auto-joinable; companies are never public. */
+  public: boolean
   createdAt: string
   metadata: string | null
   memberCount?: number

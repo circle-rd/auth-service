@@ -103,7 +103,7 @@ describe("getUserClaims", () => {
     expect(claims.name).toBeUndefined();
   });
 
-  it("derives standard profile claims from the user name and email", async () => {
+  it("derives standard profile claims without inventing a username", async () => {
     const claims = await getUserClaims(
       "user-1",
       "client-1",
@@ -121,11 +121,12 @@ describe("getUserClaims", () => {
       given_name: "Alice",
       family_name: "Smith",
       nickname: "Alice",
-      preferred_username: "alice",
       updated_at: 1767225600,
       email: "alice@example.com",
       email_verified: true,
     });
+    // A public namespace is never derived from an e-mail address or a first name.
+    expect(claims).not.toHaveProperty("preferred_username");
     // Claims we cannot truthfully derive are omitted, not sent as nulls.
     expect(claims).not.toHaveProperty("middle_name");
     expect(claims).not.toHaveProperty("picture");
@@ -158,6 +159,13 @@ describe("getUserClaims", () => {
     });
   });
 
+  it("canonicalises the preferred_username claim", async () => {
+    const claims = await getUserClaims("user-1", "client-1", ["profile"], {
+      username: "Alice_01",
+    });
+    expect(claims.preferred_username).toBe("alice_01");
+  });
+
   it("only emits phone claims when a phone number exists", async () => {
     const withPhone = await getUserClaims("user-1", "client-1", ["phone"], {
       phone: "+33612345678",
@@ -172,5 +180,30 @@ describe("getUserClaims", () => {
     });
     expect(withoutPhone).not.toHaveProperty("phone_number");
     expect(withoutPhone).not.toHaveProperty("phone_number_verified");
+  });
+
+  it("emits a verified phone and the 18+ claim when proven", async () => {
+    const claims = await getUserClaims(
+      "user-1",
+      "client-1",
+      ["profile", "phone"],
+      {
+        phone: "+33612345678",
+        phoneVerified: true,
+        ageVerified: true,
+      },
+    );
+    expect(claims).toMatchObject({
+      phone_number: "+33612345678",
+      phone_number_verified: true,
+      age_verified: true,
+    });
+  });
+
+  it("emits age_verified as false when the proof is missing or false", async () => {
+    const claims = await getUserClaims("user-1", "client-1", ["profile"], {
+      ageVerified: false,
+    });
+    expect(claims.age_verified).toBe(false);
   });
 });

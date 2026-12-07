@@ -1,3 +1,4 @@
+import { deleteGrantsNamingSubject } from "./services/resources/resource-deletion.js";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import {
@@ -14,7 +15,10 @@ import {
   deviceAuthorization,
 } from "better-auth/plugins";
 import { passkey } from "@better-auth/passkey";
-import { oauthProvider } from "@better-auth/oauth-provider";
+import {
+  oauthDeviceAuthorization,
+  oauthProvider,
+} from "@better-auth/oauth-provider";
 import { db } from "./db/index.js";
 import * as customSchema from "./db/schema.js";
 import * as authSchema from "./db/auth-schema.js";
@@ -68,12 +72,20 @@ import {
   listUserOrganizationIds,
   resolveOrganization,
 } from "./services/organization-selection.js";
-import { publishEvent } from "./services/event-bus.js";
+import { maybeAutoEnrollByEmailDomain } from "./services/organization-domains.js";
+import {
+  ADMIN_ROOM,
+  orgRoom,
+  publishEvent,
+  userRoom,
+} from "./services/event-bus.js";
 import {
   ensureBillingCustomerBestEffort,
   syncBillingCustomerBestEffort,
 } from "./services/billing/index.js";
 import { canManageRole } from "./services/roles.js";
+import { getRedisClient } from "./services/redis-client.js";
+import { createRedisSecondaryStorage } from "./services/session-store.js";
 import { createAuthMiddleware } from "better-auth/api";
 import { APIError } from "better-auth";
 import { deleteSessionCookie } from "better-auth/cookies";
@@ -377,6 +389,14 @@ async function enforceApplicationAccessGuard(
   }
 }
 
+// With REDIS_URL set, sessions are mirrored to Redis (Postgres stays the system
+// of record). Revocation then refuses a session on its next read on every
+// instance, instead of after a cached lookup. The Redis session path fails
+// closed: if Redis is unreachable, reads fail and requests are refused.
+const sessionRedis = config.redis.url
+  ? await getRedisClient(config.redis.url)
+  : null;
+
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg", schema }),
   secret: config.betterAuth.secret,
@@ -384,6 +404,12 @@ export const auth = betterAuth({
   ...(config.betterAuth.rateLimitEnabled === undefined
     ? {}
     : { rateLimit: { enabled: config.betterAuth.rateLimitEnabled } }),
+  ...(sessionRedis
+    ? {
+        secondaryStorage: createRedisSecondaryStorage(sessionRedis),
+        session: { storeSessionInDatabase: true },
+      }
+    : {}),
   // Used as the default TOTP issuer (shown in authenticator apps) and as a
   // display name in other BetterAuth contexts.
   appName: config.appName,
@@ -468,6 +494,20 @@ export const auth = betterAuth({
   emailVerification: {
     sendOnSignUp: true,
     autoSignInAfterVerification: false,
+    // The domain auto-enrollment decision belongs here: the address has just
+    // been proven, so an organization that verified the domain may receive the
+    // account. The service is idempotent and ignores accounts that registered
+    // through an invitation, an admin or an import.
+    afterEmailVerification: async (user) => {
+      try {
+        await maybeAutoEnrollByEmailDomain(user.id);
+      } catch (err) {
+        logger.warn(
+          { err: String(err), userId: user.id },
+          "[organization-domain] auto-enrollment after email verification failed",
+        );
+      }
+    },
     sendVerificationEmail: async (params: {
       user: { email: string };
       url: string;
@@ -520,6 +560,64 @@ export const auth = betterAuth({
         defaultValue: false,
         required: false,
         input: false,
+      },
+      // Verification states are written by trusted flows (admin routes today,
+      // SMS / age providers later) and are never accepted from a profile PATCH.
+      phoneVerified: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+      },
+      phoneVerifiedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      phoneVerificationMethod: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      ageVerified: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+      },
+      ageVerifiedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      ageVerificationMethod: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      cardVerified: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+      },
+      cardVerifiedAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      cardVerificationMethod: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      // Internal routing flag, never part of a session response.
+      autoEnrollEligible: {
+        type: "boolean",
+        defaultValue: false,
+        required: false,
+        input: false,
+        returned: false,
       },
       phone: { type: "string", required: false },
       firstName: { type: "string", required: false },
@@ -588,12 +686,15 @@ export const auth = betterAuth({
           }
           // Outside the catch: the session row exists regardless of whether its
           // login row could be recorded, and the announcement is non-fatal.
-          publishEvent("session.created");
+          publishEvent("session.created", [ADMIN_ROOM]);
         },
       },
       delete: {
-        after: async () => {
-          publishEvent("session.revoked");
+        after: async (session) => {
+          publishEvent("session.revoked", [
+            ADMIN_ROOM,
+            userRoom(session.userId),
+          ]);
         },
       },
     },
@@ -604,35 +705,59 @@ export const auth = betterAuth({
         // was sent to. The invitation rides in BetterAuth's server-trusted
         // OAuth state; throwing here aborts the provider callback before any
         // user or account row is written.
-        before: async (userData) => {
+        before: async (userData, context) => {
           // The invitation is carried in BetterAuth's server-trusted OAuth
           // state, not in a cookie that a callback request could omit.
           const oauthState = await getOAuthState();
           const flow = toInvitationFlow(
             oauthState?.serverContext?.invitationFlow,
           );
-          if (!flow) return;
-          const email = (userData as { email?: unknown }).email;
-          await assertInvitationFlowEmail(flow, String(email ?? ""));
+          if (flow) {
+            const email = (userData as { email?: unknown }).email;
+            await assertInvitationFlowEmail(flow, String(email ?? ""));
+            return;
+          }
+          // Only self-service sign-ups may later join an organization by email
+          // domain. Admin-created accounts, imports and invitation-backed
+          // registrations either bypass this hook or carry a flow above.
+          const path = context?.path ?? "";
+          const selfService =
+            path === "/sign-up/email" || path.startsWith("/callback/");
+          if (selfService) {
+            return { data: { autoEnrollEligible: true } };
+          }
         },
         after: async (user) => {
-          publishEvent("user.changed");
+          publishEvent("user.changed", [ADMIN_ROOM, userRoom(user.id)]);
           // Stripe needs a Customer before a subscription can exist; create it
           // eagerly but best-effort, so a Stripe incident cannot block sign-up.
           await ensureBillingCustomerBestEffort("user", user.id);
+          // Social providers return a verified address, so there is no later
+          // verification event to wait for. Email/password sign-ups are handled
+          // by `afterEmailVerification`.
+          if ((user as { emailVerified?: unknown }).emailVerified === true) {
+            try {
+              await maybeAutoEnrollByEmailDomain(user.id);
+            } catch (err) {
+              logger.warn(
+                { err: String(err), userId: user.id },
+                "[organization-domain] auto-enrollment after sign-up failed",
+              );
+            }
+          }
         },
       },
       update: {
         after: async (user) => {
-          publishEvent("user.changed");
+          publishEvent("user.changed", [ADMIN_ROOM, userRoom(user.id)]);
           // Keep the Stripe Customer's name, e-mail, phone and address in line
           // with the profile the user just edited.
           await syncBillingCustomerBestEffort("user", user.id);
         },
       },
       delete: {
-        after: async () => {
-          publishEvent("user.changed");
+        after: async (user) => {
+          publishEvent("user.changed", [ADMIN_ROOM, userRoom(user.id)]);
         },
       },
     },
@@ -795,9 +920,15 @@ export const auth = betterAuth({
           } as Parameters<typeof captcha>[0]),
         ]
       : []),
-    ...(config.features.deviceAuthorization
-      ? [deviceAuthorization({ verificationUri: "/device" })]
-      : []),
+    // RFC 8628. The OAuth variant issues provider tokens (JWT + rotating
+    // refresh token) through /oauth2/token; the first-party variant issues a
+    // session through /device/token. Both install the same plugin, so config.ts
+    // rejects enabling both.
+    ...(config.features.oauthDeviceGrant
+      ? [oauthDeviceAuthorization({ verificationUri: "/device" })]
+      : config.features.deviceAuthorization
+        ? [deviceAuthorization({ verificationUri: "/device" })]
+        : []),
     // Organization support — only admins/superadmins can create orgs via admin API.
     // Regular users can be members of orgs but cannot create them.
     organization({
@@ -812,6 +943,41 @@ export const auth = betterAuth({
         organization: {
           additionalFields: {
             domain: { type: "string", required: false },
+            // Written only by the controlled domain-verification routes.
+            domainVerificationToken: {
+              type: "string",
+              required: false,
+              input: false,
+            },
+            domainVerifiedAt: {
+              type: "date",
+              required: false,
+              input: false,
+            },
+            domainVerifiedBy: {
+              type: "string",
+              required: false,
+              input: false,
+            },
+            domainLastCheckedAt: {
+              type: "date",
+              required: false,
+              input: false,
+            },
+            autoEnrollEnabled: {
+              type: "boolean",
+              defaultValue: false,
+              required: false,
+              input: false,
+            },
+            // Public teams are discoverable and auto-joinable. Written only by
+            // the controlled team routes and the admin organization update.
+            isPublic: {
+              type: "boolean",
+              defaultValue: false,
+              required: false,
+              input: false,
+            },
           },
         },
       },
@@ -844,19 +1010,65 @@ export const auth = betterAuth({
       // routes calling `auth.api.*`). One announcement per completed write; the
       // organization, its members and its invitations are the same admin screen.
       organizationHooks: {
-        afterCreateOrganization: async () =>
-          publishEvent("organization.changed"),
-        afterUpdateOrganization: async () =>
-          publishEvent("organization.changed"),
-        afterDeleteOrganization: async () =>
-          publishEvent("organization.changed"),
-        afterAddMember: async () => publishEvent("organization.changed"),
-        afterRemoveMember: async () => publishEvent("organization.changed"),
-        afterUpdateMemberRole: async () => publishEvent("organization.changed"),
-        afterCreateInvitation: async () => publishEvent("organization.changed"),
-        afterAcceptInvitation: async () => publishEvent("organization.changed"),
-        afterRejectInvitation: async () => publishEvent("organization.changed"),
-        afterCancelInvitation: async () => publishEvent("organization.changed"),
+        afterCreateOrganization: async ({ organization }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+          ]),
+        afterUpdateOrganization: async ({ organization }) =>
+          publishEvent(
+            "organization.changed",
+            organization
+              ? [ADMIN_ROOM, orgRoom(organization.id)]
+              : [ADMIN_ROOM],
+          ),
+        afterDeleteOrganization: async ({ organization }) => {
+          await deleteGrantsNamingSubject("organization", organization.id);
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+          ]);
+        },
+        afterAddMember: async ({ organization, user }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+            userRoom(user.id),
+          ]),
+        afterRemoveMember: async ({ organization, user }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+            userRoom(user.id),
+          ]),
+        afterUpdateMemberRole: async ({ organization, user }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+            userRoom(user.id),
+          ]),
+        afterCreateInvitation: async ({ organization }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+          ]),
+        afterAcceptInvitation: async ({ organization, user }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+            userRoom(user.id),
+          ]),
+        afterRejectInvitation: async ({ organization, user }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+            userRoom(user.id),
+          ]),
+        afterCancelInvitation: async ({ organization }) =>
+          publishEvent("organization.changed", [
+            ADMIN_ROOM,
+            orgRoom(organization.id),
+          ]),
       },
     }),
     admin({
@@ -864,6 +1076,9 @@ export const auth = betterAuth({
       defaultRole: "user",
       roles: {
         user: role({}),
+        // Developers hold no administration permission: the role only marks
+        // ownership of their own applications, enforced by the owner routes.
+        developer: role({}),
         // Admins can list/get/create users and manage sessions, but CANNOT set roles
         // or change passwords via the native BetterAuth admin API. Those operations
         // go through our custom routes which enforce the role hierarchy.
@@ -1010,6 +1225,12 @@ export const auth = betterAuth({
             string | null | undefined,
           phone: (user as Record<string, unknown>).phone as
             string | null | undefined,
+          phoneVerified: (user as Record<string, unknown>).phoneVerified as
+            boolean | null | undefined,
+          ageVerified: (user as Record<string, unknown>).ageVerified as
+            boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1090,6 +1311,12 @@ export const auth = betterAuth({
             string | null | undefined,
           phone: (user as Record<string, unknown>).phone as
             string | null | undefined,
+          phoneVerified: (user as Record<string, unknown>).phoneVerified as
+            boolean | null | undefined,
+          ageVerified: (user as Record<string, unknown>).ageVerified as
+            boolean | null | undefined,
+          cardVerified: (user as Record<string, unknown>).cardVerified as
+            boolean | null | undefined,
           updatedAt: (user as Record<string, unknown>).updatedAt as
             Date | null | undefined,
         });
@@ -1161,6 +1388,12 @@ export const auth = betterAuth({
               string | null | undefined,
             phone: (user as Record<string, unknown>).phone as
               string | null | undefined,
+            phoneVerified: (user as Record<string, unknown>).phoneVerified as
+              boolean | null | undefined,
+            ageVerified: (user as Record<string, unknown>).ageVerified as
+              boolean | null | undefined,
+            cardVerified: (user as Record<string, unknown>).cardVerified as
+              boolean | null | undefined,
             updatedAt: (user as Record<string, unknown>).updatedAt as
               Date | null | undefined,
           })),

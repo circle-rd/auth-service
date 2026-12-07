@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import SpendChart from '@/components/wallet/SpendChart.vue';
 import type { SpendChartSeries } from '@/components/wallet/SpendChart.vue';
-import SpendBreakdown from '@/components/wallet/SpendBreakdown.vue';
+import SpendDetails from '@/components/wallet/SpendDetails.vue';
 import { useMoney } from '@/composables/useMoney';
 import { modelColor } from '@/utils/chartPalette';
 import type { UserSpendStats } from '@/types/wallet';
@@ -79,7 +79,11 @@ const useStacks = computed(() => datasets.value.length > 0);
     </SpendChart>
 
     <div v-if="stats && stats.calls > 0" class="mt-6 pt-6 border-t border-surface-700/40">
-      <SpendBreakdown :by-application="stats.byApplication" :by-kind="stats.byKind" :by-model="stats.byModel" />
+      <SpendDetails
+        :by-application="stats.byApplication"
+        :by-kind="stats.byKind"
+        :by-model="stats.byModel"
+      />
     </div>
   </div>
 </template>

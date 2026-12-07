@@ -1,10 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
+import { ApiError } from "../errors.js";
 import { getRequestSession } from "../middleware.js";
 import { renderAuthPage, type PageName } from "../services/templates.js";
+import { resolveReturnTo } from "../services/billing/return-to.js";
 import {
   BillingPageAccessError,
   billingUsagePageData,
+  cardPageData,
   invoicesPageData,
   requireDelegatedAccess,
   subscribePageData,
@@ -24,7 +27,7 @@ import {
 
 type BillingPage = Extract<
   PageName,
-  "subscribe" | "invoices" | "billing-usage"
+  "subscribe" | "invoices" | "billing-usage" | "card"
 >;
 
 const PAGE_BUILDERS: Record<
@@ -34,17 +37,20 @@ const PAGE_BUILDERS: Record<
     app: DelegatedApp;
     locale: string;
     cursor?: string;
+    returnTo: string;
   }) => Promise<Record<string, unknown>>
 > = {
   subscribe: subscribePageData,
   invoices: invoicesPageData,
   "billing-usage": billingUsagePageData,
+  card: cardPageData,
 };
 
 const PAGE_PATHS: Record<BillingPage, string> = {
   subscribe: "/billing/subscribe",
   invoices: "/billing/invoices",
   "billing-usage": "/billing/usage",
+  card: "/billing/card",
 };
 
 /** The language a page is rendered in, from the browser's preference. */
@@ -112,11 +118,23 @@ export async function billingPageRoutes(
       }
 
       const locale = localeOf(req);
+      let returnTo = "";
+      if (typeof query.returnTo === "string" && query.returnTo !== "") {
+        try {
+          returnTo = await resolveReturnTo({ slug: app.slug }, query.returnTo);
+        } catch (err) {
+          if (err instanceof ApiError && err.statusCode === 400) {
+            return refuse(reply, "BILLING_INVALID_RETURN", 400);
+          }
+          throw err;
+        }
+      }
       try {
         const data = await PAGE_BUILDERS[page]({
           userId: session.user.id,
           app,
           locale,
+          returnTo,
           cursor: typeof query.cursor === "string" ? query.cursor : undefined,
         });
         const html = renderAuthPage(

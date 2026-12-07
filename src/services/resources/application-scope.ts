@@ -1,7 +1,7 @@
 import { eq, type SQL } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { oauthClient } from "../../db/auth-schema.js";
 import { applications } from "../../db/schema.js";
+import { loadApplicationForClient } from "../client-application.js";
 import type { ResourceGrantRow } from "./grants.js";
 import { raisePermission, type ResourcePermission } from "./types.js";
 
@@ -83,31 +83,17 @@ export function loadSharingApplicationBySlug(
   return loadSharingApplicationWhere(eq(applications.slug, slug));
 }
 
-function linkedApplicationId(metadata: unknown): string | null {
-  if (typeof metadata !== "object" || metadata === null) return null;
-  const value = (metadata as Record<string, unknown>).applicationId;
-  return typeof value === "string" ? value : null;
-}
-
-/**
- * The application behind a verified token's client. A client may belong to an
- * application whose slug differs from the client id (the raiversed SDK client
- * acts for the raiversed application); the link is `oauthClient.metadata`
- * `applicationId`. Falls back to the slug for the one-client-per-application
- * clients that predate the link.
- */
+/** The application behind a verified token's client, sharing-enabled. */
 export async function loadSharingApplicationForClient(
   clientId: string,
 ): Promise<SharingApplication | null> {
-  const [client] = await db
-    .select({ metadata: oauthClient.metadata })
-    .from(oauthClient)
-    .where(eq(oauthClient.clientId, clientId))
-    .limit(1);
-  const applicationId = linkedApplicationId(client?.metadata);
-  if (applicationId) {
-    // A broken link must not fall back to another application with the same slug.
-    return loadSharingApplication(applicationId);
+  const application = await loadApplicationForClient(clientId);
+  if (!application?.isActive || !application.resourceSharingEnabled) {
+    return null;
   }
-  return loadSharingApplicationBySlug(clientId);
+  return {
+    id: application.id,
+    slug: application.slug,
+    allowedResources: application.allowedResources,
+  };
 }

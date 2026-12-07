@@ -4,6 +4,16 @@ All notable changes to auth-service are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- OAuth clients linked to an application through `oauthClient.metadata.applicationId`
+  (the `raiversed-sdk` device-flow client) now resolve to that application on
+  every token-issuance path. Previously the guards looked the application up by
+  `applications.slug = client_id`, so every token request from the linked client
+  was rejected and no SDK device sign-in could complete. Broken links fail closed.
+
 ## [0.4.0] - 2026-12-07
 
 ### Fixed

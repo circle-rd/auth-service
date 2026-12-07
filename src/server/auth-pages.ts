@@ -14,10 +14,10 @@ import {
   narrowSocialProvidersByLastUsed,
   parseLastUsedLoginMethod,
 } from "../services/last-login-method.js";
-import { db } from "../db/index.js";
-import { applications } from "../db/schema.js";
 import { deviceCode } from "../db/auth-schema.js";
+import { db } from "../db/index.js";
 import { eq } from "drizzle-orm";
+import { loadApplicationForClient } from "../services/client-application.js";
 import type { SpaFallback } from "./spa.js";
 import { safeRelativePath } from "../services/safe-url.js";
 import { applicationBranding } from "../services/app-branding.js";
@@ -48,7 +48,9 @@ export function registerAuthPages(
   for (const { path, page } of authPageRoutes) {
     fastify.get(path, async (req, reply) => {
       const query = req.query as Record<string, string>;
+      // The OAuth client id: stays in URLs and the `client_id` parameter.
       const appSlug = query.client_id ?? "";
+      let templateSlug: string | null = null;
       // The confirmation page reports which flow completed. Anything else is
       // not one of our statuses, so it stays empty and the page falls back to
       // its neutral wording rather than echoing untrusted input.
@@ -62,24 +64,18 @@ export function registerAuthPages(
 
       // Without a client_id this is the service's own sign-in (administration
       // interface, device approval): no social providers, as in the SPA login.
-      // An unknown client_id gets none either.
+      // An unknown client_id gets none either. A linked client resolves to its
+      // application; its slug brands the page.
       let allowRegister = false;
       let socialProviders: string[] = [];
       let demoMode = false;
       if (appSlug) {
-        const [appRow] = await db
-          .select({
-            allowRegister: applications.allowRegister,
-            enabledSocialProviders: applications.enabledSocialProviders,
-            demoMode: applications.demoMode,
-          })
-          .from(applications)
-          .where(eq(applications.slug, appSlug))
-          .limit(1);
-        allowRegister = appRow?.allowRegister ?? false;
-        demoMode = appRow?.demoMode ?? false;
-        if (appRow) {
-          socialProviders = socialProvidersFor(appRow.enabledSocialProviders);
+        const app = await loadApplicationForClient(appSlug);
+        if (app) {
+          templateSlug = app.slug;
+          allowRegister = app.allowRegister;
+          demoMode = app.demoMode;
+          socialProviders = socialProvidersFor(app.enabledSocialProviders);
         }
       }
       // Narrow the offered social buttons to the provider this browser last
@@ -154,7 +150,7 @@ export function registerAuthPages(
             logoUrl: config.appLogoUrl ?? "",
             logoDarkUrl: config.appLogoDarkUrl ?? "",
           },
-          appSlug || null,
+          templateSlug ?? (appSlug || null),
           config.templatesDir,
         );
         return reply
@@ -162,7 +158,12 @@ export function registerAuthPages(
           .header("content-type", "text/html; charset=utf-8")
           .send(html);
       } catch (err) {
-        return sendSpaFallback(reply, page, appSlug || null, err);
+        return sendSpaFallback(
+          reply,
+          page,
+          templateSlug ?? (appSlug || null),
+          err,
+        );
       }
     });
   }
@@ -177,6 +178,8 @@ export function registerAuthPages(
   fastify.get("/error", async (req, reply) => {
     const query = req.query as Record<string, string>;
     const appSlug = typeof query.client_id === "string" ? query.client_id : "";
+    const errorApp = appSlug ? await loadApplicationForClient(appSlug) : null;
+    const errorSlug = errorApp?.slug ?? (appSlug || null);
     const errorCode = typeof query.error === "string" ? query.error : "";
     const errorDescription =
       typeof query.error_description === "string"
@@ -208,7 +211,7 @@ export function registerAuthPages(
           errorDescription,
           loginUrl,
         },
-        appSlug || null,
+        errorSlug,
         config.templatesDir,
       );
       return reply
@@ -216,7 +219,7 @@ export function registerAuthPages(
         .header("content-type", "text/html; charset=utf-8")
         .send(html);
     } catch (err) {
-      return sendSpaFallback(reply, "error", appSlug || null, err);
+      return sendSpaFallback(reply, "error", errorSlug, err);
     }
   });
 
@@ -311,7 +314,7 @@ export function registerAuthPages(
 
     const query = req.query as Record<string, string>;
     const userCode = typeof query.user_code === "string" ? query.user_code : "";
-    let clientSlug = "";
+    let branding = null;
     if (userCode) {
       const [row] = await db
         .select({
@@ -322,11 +325,16 @@ export function registerAuthPages(
         .from(deviceCode)
         .where(eq(deviceCode.userCode, userCode))
         .limit(1);
-      if (row && row.expiresAt > new Date()) {
-        clientSlug = row.clientId ?? row.oauthClientId ?? "";
+      const clientId =
+        row && row.expiresAt > new Date()
+          ? (row.clientId ?? row.oauthClientId ?? "")
+          : "";
+      if (clientId) {
+        // A linked client brands by its application's slug.
+        const app = await loadApplicationForClient(clientId);
+        if (app) branding = await applicationBranding(app.slug);
       }
     }
-    const branding = clientSlug ? await applicationBranding(clientSlug) : null;
 
     try {
       const html = renderAuthPage(

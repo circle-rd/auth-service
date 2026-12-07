@@ -12,6 +12,7 @@ import {
   isTeamMemberOfPool,
 } from "../services/resources/gpu-pools.js";
 import { authorize } from "../services/resources/policy.js";
+import { recordAccessEvent } from "../services/resources/usage.js";
 import { buildResourceUri } from "../services/resources/uri.js";
 
 const INTERNAL_RATE_LIMIT = {
@@ -89,6 +90,39 @@ export async function gatewayGpuRoutes(
         audience,
         permission: "read",
       });
+      try {
+        await recordAccessEvent(
+          decision.decision === "allow"
+            ? {
+                resourceId: decision.resourceId,
+                uri: decision.resourceUri,
+                scheme: decision.scheme,
+                ownerType: decision.ownerType,
+                ownerId: decision.ownerId,
+                subjectType: "user",
+                subjectId: verified.userId,
+                clientId: verified.clientId,
+                applicationId: decision.applicationId,
+                decision: "allow",
+                reasonClass: decision.accessKind,
+                source: "gateway",
+                metadata: { actorClientId: machine.clientId },
+              }
+            : {
+                uri: resourceUri,
+                scheme: "gpu",
+                subjectType: "user",
+                subjectId: verified.userId,
+                clientId: verified.clientId,
+                decision: "deny",
+                reasonClass: decision.reason,
+                source: "gateway",
+                metadata: { actorClientId: machine.clientId },
+              },
+        );
+      } catch (err) {
+        req.log.warn({ err }, "[res] GPU access event could not be recorded");
+      }
       if (decision.decision === "deny") {
         await reply.send({ decision: "deny" });
         return;

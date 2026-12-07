@@ -89,7 +89,7 @@ export const BUILTIN_SCHEMES = [
     adapter: "gpu",
     displayName: "GPU pool",
     description: "The GPUs a team shares through the reverse relay.",
-    icon: "gpu",
+    icon: "cpu",
     environmentFlag: "RESOURCE_SCHEMES_ENABLED",
     validatorClientId: "gpu-relay",
     permissions: ["read"],

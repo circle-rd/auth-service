@@ -23,6 +23,7 @@ import {
 import { user as userTable } from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import { logger } from "../../logger.js";
+import { isOrganizationMember } from "./authority.js";
 import { sweepResourceGrantRetention } from "./retention.js";
 import {
   applicationScope,
@@ -187,6 +188,15 @@ export async function recordUsageEvent(
   }
   if ((input.providerSub ?? null) !== null && resource.scheme !== "gpu") {
     throw ERR.RES_023();
+  }
+  if (input.providerSub !== undefined && input.providerSub !== null) {
+    const teamId = resource.metadata?.teamId;
+    if (
+      typeof teamId !== "string" ||
+      !(await isOrganizationMember(input.providerSub, teamId))
+    ) {
+      throw ERR.RES_022();
+    }
   }
   const access = await evaluateResourceAccess({
     resource,

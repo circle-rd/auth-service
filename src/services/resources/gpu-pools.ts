@@ -1,12 +1,12 @@
-import { eq } from "drizzle-orm";
-import { db } from "../../db/index.js";
-import { organization } from "../../db/auth-schema.js";
-import { applications } from "../../db/schema.js";
 import { ApiError, ERR } from "../../errors.js";
 import { logger } from "../../logger.js";
-import { isOrganizationMember } from "./authority.js";
+import {
+  findTeamBySlug,
+  isOrganizationMember,
+  type TeamFact,
+} from "./authority.js";
 import { listAutoShareApplicationSlugs } from "./auto-share.js";
-import { CATALOGUE_SLUG } from "./catalogue-app.js";
+import { CATALOGUE_SLUG, findCatalogueApplicationId } from "./catalogue-app.js";
 import { insertResourceGrant } from "./grants.js";
 import {
   createResource,
@@ -22,11 +22,7 @@ import { buildResourceUri } from "./uri.js";
  */
 export const GPU_POOL_SYSTEM_ACTOR = "system:gpu-pools";
 
-export interface GpuTeam {
-  id: string;
-  slug: string;
-  name: string;
-}
+export type GpuTeam = TeamFact;
 
 export interface GpuPoolView {
   teamId: string;
@@ -37,19 +33,8 @@ export interface GpuPoolView {
 }
 
 /** A team is an organization with the `team` flag; other organizations have no pool. */
-export async function findGpuTeam(slug: string): Promise<GpuTeam | null> {
-  const [row] = await db
-    .select({
-      id: organization.id,
-      slug: organization.slug,
-      name: organization.name,
-      team: organization.team,
-    })
-    .from(organization)
-    .where(eq(organization.slug, slug))
-    .limit(1);
-  if (!row?.team) return null;
-  return { id: row.id, slug: row.slug, name: row.name };
+export function findGpuTeam(slug: string): Promise<GpuTeam | null> {
+  return findTeamBySlug(slug);
 }
 
 export async function isTeamMemberOfPool(
@@ -62,13 +47,9 @@ export async function isTeamMemberOfPool(
 }
 
 async function loadCatalogue(): Promise<string> {
-  const [row] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(eq(applications.slug, CATALOGUE_SLUG))
-    .limit(1);
-  if (!row) throw ERR.RES_004();
-  return row.id;
+  const id = await findCatalogueApplicationId();
+  if (id === null) throw ERR.RES_004();
+  return id;
 }
 
 async function createGrant(
@@ -98,23 +79,40 @@ async function shareWithApplication(
   try {
     await createGrant(resourceId, "application", applicationSlug);
   } catch (err) {
-    logger.warn(
-      { err, resourceId, application: applicationSlug },
-      "[res] GPU pool could not be shared with application",
-    );
+    if (
+      err instanceof ApiError &&
+      (err.code === "RES_001" || err.code === "RES_008")
+    ) {
+      logger.warn(
+        { err, resourceId, application: applicationSlug },
+        "[res] GPU pool could not be shared with application",
+      );
+      return;
+    }
+    throw err;
   }
 }
 
 async function ensurePoolResource(
   catalogueId: string,
   team: GpuTeam,
-): Promise<ResourceView> {
+): Promise<{ resource: ResourceView; created: boolean }> {
   const uri = buildResourceUri("gpu", team.slug);
   const existing = await findResourceByUri(uri);
   if (existing) {
-    return existing.status === "validated"
-      ? existing
-      : await markResourceValidated(existing.id);
+    if (
+      existing.ownerType !== "application" ||
+      existing.ownerId !== catalogueId
+    ) {
+      throw ERR.RES_004("The GPU pool URI belongs to another owner");
+    }
+    return {
+      resource:
+        existing.status === "validated"
+          ? existing
+          : await markResourceValidated(existing.id),
+      created: false,
+    };
   }
   const created = await createResource({
     applicationId: catalogueId,
@@ -125,7 +123,7 @@ async function ensurePoolResource(
     ownerId: catalogueId,
     metadata: { teamId: team.id, teamSlug: team.slug },
   });
-  return markResourceValidated(created.id);
+  return { resource: await markResourceValidated(created.id), created: true };
 }
 
 /**
@@ -138,17 +136,25 @@ export async function declareGpuPools(
   teamSlugs: readonly string[],
 ): Promise<GpuPoolView[]> {
   if (teamSlugs.length === 0) return [];
+  const slugs = [...new Set(teamSlugs)];
+  const teams = await Promise.all(
+    slugs.map(async (slug) => {
+      const team = await findGpuTeam(slug);
+      if (!team) throw ERR.RES_021();
+      return team;
+    }),
+  );
   const catalogueId = await loadCatalogue();
   const autoShare = await listAutoShareApplicationSlugs();
   const pools: GpuPoolView[] = [];
-  for (const slug of [...new Set(teamSlugs)]) {
-    const team = await findGpuTeam(slug);
-    if (!team) throw ERR.RES_021();
-    const resource = await ensurePoolResource(catalogueId, team);
-    await createGrant(resource.id, "organization", team.id);
-    for (const applicationSlug of autoShare) {
-      if (applicationSlug === CATALOGUE_SLUG) continue;
-      await shareWithApplication(resource.id, applicationSlug);
+  for (const team of teams) {
+    const { resource, created } = await ensurePoolResource(catalogueId, team);
+    if (created) {
+      await createGrant(resource.id, "organization", team.id);
+      for (const applicationSlug of autoShare) {
+        if (applicationSlug === CATALOGUE_SLUG) continue;
+        await shareWithApplication(resource.id, applicationSlug);
+      }
     }
     pools.push({
       teamId: team.id,

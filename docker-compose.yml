@@ -242,11 +242,13 @@ services:
       # Admin interface sign-in through auth-service: set to false to turn it off.
       LITELLM_SSO_ENABLED: ${LITELLM_SSO_ENABLED:-true}
       LITELLM_STATE_FILE: /config/secrets.env
+      RELAY_SECRET_FILE: /relay-secrets/catalogue-secret
       # Creates the gateway's database next to the auth one when missing (also on
       # a postgres volume that predates it, where initdb.d does not run).
       LITELLM_DB_ADMIN_URL: postgres://${POSTGRES_USER:-auth}:${POSTGRES_PASSWORD:-auth}@postgres:5432/${POSTGRES_DB:-auth}
     volumes:
       - litellm_config:/config
+      - relay_secrets:/relay-secrets
     depends_on:
       auth-service:
         condition: service_healthy
@@ -266,12 +268,14 @@ services:
     environment:
       LITELLM_URL: http://litellm:4000
       LITELLM_STATE_FILE: /config/secrets.env
+      RELAY_SECRET_FILE: /relay-secrets/catalogue-secret
       LITELLM_INVENTORY_KEY_FILE: /run/litellm-provisioner/inventory-key
       # Read by the reverse-relay container, which mounts the same volume.
       LITELLM_RELAY_KEY_FILE: /run/litellm-provisioner/relay-key
     volumes:
       - litellm_config:/config:ro
       - litellm_provisioner:/run/litellm-provisioner
+      - relay_secrets:/relay-secrets
     depends_on:
       litellm:
         condition: service_healthy
@@ -404,29 +408,32 @@ services:
     environment:
       RELAY_TUNNEL_LISTEN: 0.0.0.0:8080
       RELAY_API_LISTEN: 0.0.0.0:8081
-      RELAY_PUBLIC_URL: https://${RELAY_HOST:?set RELAY_HOST}
+      RELAY_PUBLIC_URL: https://${RELAY_HOST:-relay.localhost}
       RELAY_PUBLIC_API_BASE: http://reverse-relay:8081
-      RELAY_API_KEY: ${RELAY_API_KEY:?set RELAY_API_KEY}
+      # Enforced by the relay at startup, so an unset value cannot stop other stacks.
+      RELAY_API_KEY: ${RELAY_API_KEY:-}
       RELAY_AUTH_ISSUER: ${RELAY_AUTH_ISSUER:-}
-      RELAY_AUTH_AUDIENCE: https://${RELAY_HOST:?set RELAY_HOST}
+      RELAY_AUTH_AUDIENCE: https://${RELAY_HOST:-relay.localhost}
       RELAY_LITELLM_URL: http://litellm:4000
       RELAY_LITELLM_API_KEY_FILE: /run/relay/relay-key
       RELAY_TRUST_FORWARDED_FOR: "true"
-      RELAY_CATALOGUE_CLIENT_ID: ${RELAY_CATALOGUE_CLIENT_ID:-}
-      RELAY_CATALOGUE_CLIENT_SECRET: ${RELAY_CATALOGUE_CLIENT_SECRET:-}
+      RELAY_CATALOGUE_CLIENT_ID: ${RELAY_CATALOGUE_CLIENT_ID:-reverse-relay}
+      RELAY_CATALOGUE_CLIENT_SECRET_FILE: /run/relay-secrets/catalogue-secret
       RELAY_INVENTORY_URL: ${RELAY_INVENTORY_URL:-}
       RELAY_INVENTORY_SECRET: ${RELAY_INVENTORY_SECRET:-}
       RELAY_INVENTORY_RELAY_ID: ${RELAY_INVENTORY_RELAY_ID:-relay-eu-1}
-      RELAY_GPU_CLIENT_ID: ${RELAY_GPU_CLIENT_ID:-}
-      RELAY_GPU_CLIENT_SECRET: ${RELAY_GPU_CLIENT_SECRET:-}
+      RELAY_GPU_CLIENT_ID: ${RELAY_GPU_CLIENT_ID:-reverse-relay}
+      RELAY_GPU_CLIENT_SECRET_FILE: /run/relay-secrets/catalogue-secret
       RELAY_GPU_TOPUP_URL: ${RELAY_GPU_TOPUP_URL:-}
       RELAY_GPU_MAX_PER_USER: ${RELAY_GPU_MAX_PER_USER:-2}
       RELAY_GPU_MAX_QUEUE: ${RELAY_GPU_MAX_QUEUE:-64}
       RELAY_GPU_BILLING_TICK_SECS: ${RELAY_GPU_BILLING_TICK_SECS:-60}
       RUST_LOG: ${RELAY_LOG_LEVEL:-info}
     volumes:
-      # The relay management key written by litellm-provision.
+      # The relay management key written by litellm-provision and the machine
+      # client secret written by litellm-setup.
       - litellm_provisioner:/run/relay:ro
+      - relay_secrets:/run/relay-secrets:ro
     expose:
       - "8081"
     networks:
@@ -437,13 +444,15 @@ services:
       traefik.docker.network: edge
       # Only the tunnel listener is public. The OpenAI/GPU API on 8081 is
       # internal and must never be routed through Traefik.
-      traefik.http.routers.relay.rule: Host(`${RELAY_HOST:?set RELAY_HOST}`)
+      traefik.http.routers.relay.rule: Host(`${RELAY_HOST:-relay.localhost}`)
       traefik.http.routers.relay.entrypoints: websecure
       traefik.http.routers.relay.tls.certresolver: letsencrypt
       traefik.http.services.relay.loadbalancer.server.port: "8080"
     depends_on:
       litellm:
-        condition: service_started
+        condition: service_healthy
+      litellm-setup:
+        condition: service_completed_successfully
 
 networks:
   # The external gateway resolves auth-service but not Postgres or LiteLLM.
@@ -459,3 +468,4 @@ volumes:
   litellm_config:
   litellm_spool:
   litellm_provisioner:
+  relay_secrets:

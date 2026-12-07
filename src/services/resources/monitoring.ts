@@ -279,8 +279,9 @@ export interface UserActivity {
     costUsd: string;
   };
   /**
-   * Gross usage other consumers generated on resources this user provided (the
-   * GPU node owner), across every scheme. It is the amount the provider is owed.
+   * Gross usage on resources this user provided (the GPU node owner), across
+   * every scheme, including their own calls. It is the amount the provider is
+   * owed before the platform's margin.
    */
   provided: {
     calls: number;

@@ -770,6 +770,7 @@ CREATE TABLE "resource_usage_records" (
 	"cost_usd" numeric,
 	"usage_source" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "resource_usage_records_provider_scheme_check" CHECK ("resource_usage_records"."provider_user_id" IS NULL OR "resource_usage_records"."scheme" = 'gpu'),
 	CONSTRAINT "resource_usage_records_source_check" CHECK ("resource_usage_records"."usage_source" IN ('provider', 'unsupported')),
 	CONSTRAINT "resource_usage_records_tokens_check" CHECK (("resource_usage_records"."prompt_tokens" IS NULL OR "resource_usage_records"."prompt_tokens" >= 0)
         AND ("resource_usage_records"."completion_tokens" IS NULL OR "resource_usage_records"."completion_tokens" >= 0)

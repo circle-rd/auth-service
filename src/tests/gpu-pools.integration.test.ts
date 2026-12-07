@@ -5,6 +5,7 @@ vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
   process.env.GPU_RELAY_URL = "https://relay.example";
   process.env.OAUTH_DEVICE_GRANT_ENABLED = "true";
+  process.env.RESOURCE_SHARING_ENABLED = "true";
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
 });
 
@@ -12,7 +13,11 @@ import { db } from "../db/index.js";
 import { member, organization, user as userTable } from "../db/auth-schema.js";
 import { resourceGrants, resources } from "../db/resource-schema.js";
 import { applications, userApplications } from "../db/schema.js";
-import { declareGpuPools, isTeamMemberOfPool } from "../services/resources/gpu-pools.js";
+import {
+  declareGpuPools,
+  findGpuTeam,
+  isTeamMemberOfPool,
+} from "../services/resources/gpu-pools.js";
 import {
   CATALOGUE_SLUG,
   ensureCatalogueApplication,
@@ -294,5 +299,14 @@ describe("GPU usage attribution", () => {
         providerSub: "alice-id",
       }),
     ).rejects.toThrow(/Provider attribution/);
+  });
+});
+
+describe("GPU attach failures", () => {
+  it("refuses an unknown team and a non-member owner", async () => {
+    await seedSdkApplication();
+    expect(await findGpuTeam("missing")).toBeNull();
+    expect(await isTeamMemberOfPool("alice-id", "team-b")).toBe(false);
+    expect(await isTeamMemberOfPool("bob-id", "team-a")).toBe(false);
   });
 });

@@ -73,7 +73,9 @@ export async function gatewayInternalRoutes(
       });
       await reply.send({
         subjectId: verified.userId,
-        clientId: application.slug,
+        // The LiteLLM hook compares this with the token's azp; the linked SDK
+        // client must see its own client id, not the application slug.
+        clientId: verified.clientId,
         decisionId,
         expiresAt: expiresAt.toISOString(),
         ...(await listGatewayEntitlements(

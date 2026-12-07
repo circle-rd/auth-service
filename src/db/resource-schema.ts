@@ -392,6 +392,10 @@ export const resourceUsageRecords = pgTable(
       t.occurredAt,
     ),
     check(
+      "resource_usage_records_provider_scheme_check",
+      sql`${t.providerUserId} IS NULL OR ${t.scheme} = 'gpu'`,
+    ),
+    check(
       "resource_usage_records_source_check",
       sql`${t.usageSource} IN ('provider', 'unsupported')`,
     ),

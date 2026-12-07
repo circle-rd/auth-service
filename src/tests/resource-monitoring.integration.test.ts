@@ -208,8 +208,8 @@ describe("resource monitoring", () => {
     await db.insert(resourceUsageRecords).values({
       occurredAt: new Date(),
       resourceId: seeded.resource.id,
-      uri: seeded.resource.uri,
-      scheme: "gine",
+      uri: "gpu://team-a",
+      scheme: "gpu",
       ownerType: "application",
       ownerId: "owner",
       subjectType: "user",
@@ -231,8 +231,8 @@ describe("resource monitoring", () => {
       costUsd: "1.75",
     });
     expect(owner.provided.topResources[0]).toMatchObject({
-      uri: seeded.resource.uri,
-      scheme: "gine",
+      uri: "gpu://team-a",
+      scheme: "gpu",
       calls: 1,
       costUsd: "1.75",
     });

@@ -15,6 +15,16 @@ export const CATALOGUE_SLUG = "catalogue";
 const CATALOGUE_NAME = "Catalogue";
 const CATALOGUE_SCHEMES = ["llm", "agent", "mcp", "gpu"] as const;
 
+/** The catalogue application id, or null before bootstrap created it. */
+export async function findCatalogueApplicationId(): Promise<string | null> {
+  const [row] = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.slug, CATALOGUE_SLUG))
+    .limit(1);
+  return row?.id ?? null;
+}
+
 export async function ensureCatalogueApplication(): Promise<void> {
   const [existing] = await db
     .select({ id: applications.id, isSystem: applications.isSystem })

@@ -106,8 +106,8 @@ export async function loadSharingApplicationForClient(
     .limit(1);
   const applicationId = linkedApplicationId(client?.metadata);
   if (applicationId) {
-    const application = await loadSharingApplication(applicationId);
-    if (application) return application;
+    // A broken link must not fall back to another application with the same slug.
+    return loadSharingApplication(applicationId);
   }
   return loadSharingApplicationBySlug(clientId);
 }

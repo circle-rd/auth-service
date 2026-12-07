@@ -51,7 +51,6 @@ export default tseslint.config(
         "auto-declaration",
         "auto-share",
         "catalogue-app",
-        "gpu-pools",
         "grant-views",
         "grants",
         "invitations",

@@ -462,6 +462,13 @@ const envSchema = z
     const enabledSchemes = data.RESOURCE_SCHEMES_ENABLED.split(",")
       .map((entry) => entry.trim())
       .filter(Boolean);
+    if (enabledSchemes.includes("gpu") && !data.RESOURCE_SHARING_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESOURCE_SCHEMES_ENABLED"],
+        message: "the gpu scheme requires RESOURCE_SHARING_ENABLED",
+      });
+    }
     if (enabledSchemes.includes("gpu") && !data.GPU_RELAY_URL) {
       ctx.addIssue({
         code: "custom",

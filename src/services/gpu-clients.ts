@@ -45,6 +45,34 @@ export async function ensureGpuSdkClient(): Promise<void> {
     );
   }
 
+  const [existingClient] = await db
+    .select({ metadata: oauthClient.metadata })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
+    .limit(1);
+  const linked =
+    existingClient?.metadata &&
+    typeof existingClient.metadata === "object" &&
+    "applicationId" in existingClient.metadata &&
+    typeof existingClient.metadata.applicationId === "string"
+      ? existingClient.metadata.applicationId
+      : null;
+  if (existingClient && linked !== app.id) {
+    throw new Error(
+      `[bootstrap] ${clientId} is already an OAuth client of another application`,
+    );
+  }
+  const [slugOwner] = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.slug, clientId))
+    .limit(1);
+  if (slugOwner && slugOwner.id !== app.id) {
+    throw new Error(
+      `[bootstrap] ${clientId} is already the slug of another application`,
+    );
+  }
+
   await db
     .insert(oauthClient)
     .values({

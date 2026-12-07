@@ -207,11 +207,11 @@ describe("resource monitoring", () => {
     const seeded = await seed();
     await db.insert(resourceUsageRecords).values({
       occurredAt: new Date(),
-      resourceId: seeded.resource.id,
+      resourceId: null,
       uri: "gpu://team-a",
       scheme: "gpu",
       ownerType: "application",
-      ownerId: "owner",
+      ownerId: "catalogue",
       subjectType: "user",
       subjectId: "guest",
       providerUserId: "owner",

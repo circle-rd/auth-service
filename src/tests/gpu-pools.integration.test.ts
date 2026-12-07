@@ -265,6 +265,14 @@ describe("GPU usage attribution", () => {
     expect(replay.replayed).toBe(true);
   });
 
+  it("refuses a provider who does not belong to the pool team", async () => {
+    await seedSdkApplication();
+    await declareGpuPools(["team-a"]);
+    await expect(
+      recordUsageEvent(await usageInput("c".repeat(64), "bob-id")),
+    ).rejects.toThrow(/member of this team/);
+  });
+
   it("rejects a provider attribution on a non-pooled resource", async () => {
     const [catalogue] = await db
       .select({ id: applications.id })

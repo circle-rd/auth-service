@@ -313,6 +313,21 @@ describe("team creation", () => {
     expect(res.body.organization.slug).toMatch(/^acme-team-[0-9a-f]{6}$/);
   });
 
+  it("refuses a slug change on a team from the admin route", async () => {
+    const created = await api<{ organization: { id: string; slug: string } }>(
+      "POST",
+      "/api/user/organizations",
+      { cookie: alice.cookie, body: { name: "Immutable Slugs" } },
+    );
+    const res = await api(
+      "PATCH",
+      `/api/admin/organizations/${created.body.organization.id}`,
+      { cookie: superadmin.cookie, body: { slug: "another-slug" } },
+    );
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: { code: "ORG_003" } });
+  });
+
   it("accepts an https logo and gives every team its own server-made slug", async () => {
     const first = await api<{ organization: OrganizationRow & { slug: string; logo: string } }>(
       "POST",

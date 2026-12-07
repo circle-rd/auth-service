@@ -319,6 +319,7 @@ describe("team creation", () => {
       "/api/user/organizations",
       { cookie: alice.cookie, body: { name: "Immutable Slugs" } },
     );
+    expect(created.status).toBe(201);
     const res = await api(
       "PATCH",
       `/api/admin/organizations/${created.body.organization.id}`,

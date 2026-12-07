@@ -106,7 +106,10 @@ export async function gatewayGpuRoutes(
                 decision: "allow",
                 reasonClass: decision.accessKind,
                 source: "gateway",
-                metadata: { actorClientId: machine.clientId },
+                metadata: {
+                  actorClientId: machine.clientId,
+                  applicationSlug: application.slug,
+                },
               }
             : {
                 uri: resourceUri,
@@ -117,6 +120,7 @@ export async function gatewayGpuRoutes(
                 decision: "deny",
                 reasonClass: decision.reason,
                 source: "gateway",
+                applicationId: application.id,
                 metadata: { actorClientId: machine.clientId },
               },
         );

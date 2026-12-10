@@ -1,11 +1,15 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   makeAuthServer,
   signUpAndSignIn,
   type AuthServerHandle,
 } from "./helpers/server.js";
 import { bootstrap } from "../bootstrap.js";
+import {
+  ensureCatalogueApplication,
+} from "../services/resources/catalogue-app.js";
+import { syncBuiltinSchemes } from "../services/resources/scheme-service.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { user as userTable } from "../db/auth-schema.js";
@@ -23,9 +27,8 @@ vi.hoisted(() => {
 let handle: AuthServerHandle;
 let superadmin: Actor;
 let owner: Actor;
-let outsider: Actor;
 let machineToken: string;
-let teamSlug: string;
+let usernameless: Actor;
 
 interface Actor {
   id: string;
@@ -35,13 +38,17 @@ interface Actor {
 async function signInAs(
   email: string,
   role: "user" | "superadmin",
+  username: string | null,
 ): Promise<Actor> {
   const { cookie } = await signUpAndSignIn(handle, {
     email,
     password: "Password123!",
     name: email,
   });
-  await db.update(userTable).set({ role }).where(eq(userTable.email, email));
+  await db
+    .update(userTable)
+    .set({ role, username })
+    .where(eq(userTable.email, email));
   const [row] = await db
     .select({ id: userTable.id })
     .from(userTable)
@@ -71,10 +78,12 @@ function api(
 beforeAll(async () => {
   handle = await makeAuthServer();
   await cleanDb();
-  superadmin = await signInAs("root@example.com", "superadmin");
-  owner = await signInAs("owner@example.com", "user");
-  outsider = await signInAs("outsider@example.com", "user");
+  superadmin = await signInAs("root@example.com", "superadmin", null);
+  owner = await signInAs("owner@example.com", "user", "owner");
+  usernameless = await signInAs("noname@example.com", "user", null);
   await bootstrap();
+  await syncBuiltinSchemes();
+  await ensureCatalogueApplication();
 
   const created = await api("POST", "/api/admin/applications", {
     cookie: superadmin.cookie,
@@ -106,13 +115,6 @@ beforeAll(async () => {
   });
   expect(token.statusCode).toBe(200);
   machineToken = token.json().access_token as string;
-
-  const team = await api("POST", "/api/user/organizations", {
-    cookie: owner.cookie,
-    body: { name: "Gpu Attach Team" },
-  });
-  expect(team.statusCode).toBe(201);
-  teamSlug = team.json().organization.slug as string;
 });
 
 afterAll(async () => {
@@ -120,30 +122,39 @@ afterAll(async () => {
 });
 
 describe("gateway gpu attach", () => {
-  it("admits the team owner", async () => {
+  it("declares a user-owned resource and is idempotent", async () => {
     const res = await api("POST", "/api/internal/gateway/gpu/attach", {
       bearer: machineToken,
-      body: { ownerSub: owner.id, teamSlug },
+      body: { ownerSub: owner.id, resourceName: "rig-1a2b" },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ teamSlug });
+    expect(res.json()).toMatchObject({
+      resourceUri: "gpu://u-owner/rig-1a2b",
+      resourceName: "rig-1a2b",
+      created: true,
+    });
+
+    const again = await api("POST", "/api/internal/gateway/gpu/attach", {
+      bearer: machineToken,
+      body: { ownerSub: owner.id, resourceName: "rig-1a2b" },
+    });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ created: false });
   });
 
-  it("refuses an unknown team", async () => {
+  it("refuses an owner without a username", async () => {
     const res = await api("POST", "/api/internal/gateway/gpu/attach", {
       bearer: machineToken,
-      body: { ownerSub: owner.id, teamSlug: "missing-team" },
+      body: { ownerSub: usernameless.id, resourceName: "rig-1a2b" },
     });
-    expect(res.statusCode).toBe(404);
-    expect(res.json()).toMatchObject({ error: { code: "RES_021" } });
+    expect(res.statusCode).toBe(400);
   });
 
-  it("refuses an owner who is not a member", async () => {
+  it("refuses an invalid node name", async () => {
     const res = await api("POST", "/api/internal/gateway/gpu/attach", {
       bearer: machineToken,
-      body: { ownerSub: outsider.id, teamSlug },
+      body: { ownerSub: owner.id, resourceName: "Bad_Name" },
     });
-    expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ error: { code: "RES_022" } });
+    expect(res.statusCode).toBe(400);
   });
 });

@@ -33,7 +33,20 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
-- **GPU pools (`gpu://<team-slug>`).** A native `gpu` resource scheme with the
+- **GPU resources (`gpu://u-<user>/<name>`).** GPU nodes are now user-owned
+  resources declared by the relay at enrolment (`POST
+  /api/internal/gateway/gpu/attach` with `{ ownerSub, resourceName }`, idempotent),
+  replacing team pools. Nodes are declared in the `catalogue` application,
+  auto-shared with opted-in applications, and shared like any other resource
+  (user, organization, plan grants). The `gpu` locator is now
+  `u-<username>/<node-name>`. `POST /api/internal/gateway/accessible-resources`
+  (scope `resources:read`) lists the resources a forwarded user token may
+  reach, scheme/pool-filterable, for relay-side `gpu://auto` resolution.
+  `providerSub` attribution now requires the provider to be the resource owner.
+  Breaking: `gpu://<team-slug>` is invalid, `gpu/pools/sync` is removed, and
+  GPU per-second metering is owned by raiversed (no auth-service GPU ledger).
+
+- **~~GPU pools (`gpu://<team-slug>`)~~ (superseded by GPU resources above).** A native `gpu` resource scheme with the
   `gpu` adapter and the `gpu-relay` validator; pools are application-owned by
   the `catalogue` application, declared and validated by the relay's pool sync,
   and granted read-only to the team organization and opted-in applications.

@@ -35,6 +35,16 @@ export async function isAccountActive(
   return row !== undefined && !isBanned(row, now);
 }
 
+/** The account's username, or null when unset or unknown. */
+export async function getUsername(userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ username: userTable.username })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .limit(1);
+  return row?.username ?? null;
+}
+
 /** The applications, among `applicationIds`, the person is an active member of. */
 export async function listActiveMemberships(
   userId: string,

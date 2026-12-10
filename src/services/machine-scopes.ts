@@ -20,6 +20,7 @@ export const MACHINE_SCOPES = [
   "gateway:model-facts:write",
   "gateway:gpu:authorize",
   "gateway:gpu:attach",
+  "resources:read",
   "ssh:target:read",
   "ssh:resource:read",
   "device:session:validate",

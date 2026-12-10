@@ -36,6 +36,7 @@ export const RELAY_SCOPES = [
   "gateway:inventory:sync",
   "gateway:gpu:authorize",
   "gateway:gpu:attach",
+  "resources:read",
   "wallet:read",
   "wallet:debit",
 ];

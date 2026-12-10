@@ -1,20 +1,11 @@
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  makeAuthServer,
-  signUpAndSignIn,
-  type AuthServerHandle,
-} from "./helpers/server.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { makeAuthServer, type AuthServerHandle } from "./helpers/server.js";
 import { bootstrap } from "../bootstrap.js";
-import {
-  ensureCatalogueApplication,
-} from "../services/resources/catalogue-app.js";
+import { ensureCatalogueApplication } from "../services/resources/catalogue-app.js";
 import { syncBuiltinSchemes } from "../services/resources/scheme-service.js";
 import { config } from "../config.js";
-import { db } from "../db/index.js";
-import { user as userTable } from "../db/auth-schema.js";
 import { cleanDb } from "./helpers/db.js";
-import { vi } from "vitest";
+import { signInAs, type Actor } from "./helpers/relay.js";
 
 vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
@@ -30,32 +21,6 @@ let owner: Actor;
 let machineToken: string;
 let usernameless: Actor;
 
-interface Actor {
-  id: string;
-  cookie: string;
-}
-
-async function signInAs(
-  email: string,
-  role: "user" | "superadmin",
-  username: string | null,
-): Promise<Actor> {
-  const { cookie } = await signUpAndSignIn(handle, {
-    email,
-    password: "Password123!",
-    name: email,
-  });
-  await db
-    .update(userTable)
-    .set({ role, username })
-    .where(eq(userTable.email, email));
-  const [row] = await db
-    .select({ id: userTable.id })
-    .from(userTable)
-    .where(eq(userTable.email, email));
-  return { id: row!.id, cookie };
-}
-
 function api(
   method: "GET" | "POST" | "PATCH" | "PUT",
   url: string,
@@ -69,18 +34,16 @@ function api(
     method,
     url,
     headers,
-    ...(opts.body === undefined
-      ? {}
-      : { payload: JSON.stringify(opts.body) }),
+    ...(opts.body === undefined ? {} : { payload: JSON.stringify(opts.body) }),
   });
 }
 
 beforeAll(async () => {
   handle = await makeAuthServer();
   await cleanDb();
-  superadmin = await signInAs("root@example.com", "superadmin", null);
-  owner = await signInAs("owner@example.com", "user", "owner");
-  usernameless = await signInAs("noname@example.com", "user", null);
+  superadmin = await signInAs(handle, "root@example.com", "superadmin", null);
+  owner = await signInAs(handle, "owner@example.com", "user", "owner");
+  usernameless = await signInAs(handle, "noname@example.com", "user", null);
   await bootstrap();
   await syncBuiltinSchemes();
   await ensureCatalogueApplication();
@@ -94,10 +57,10 @@ beforeAll(async () => {
     },
   });
   expect(created.statusCode).toBe(201);
-  const app = created.json().application as { id: string };
+  const application = created.json().application as { id: string };
   const granted = await api(
     "PUT",
-    `/api/admin/applications/${app.id}/machine-scopes`,
+    `/api/admin/applications/${application.id}/machine-scopes`,
     { cookie: superadmin.cookie, body: { scopes: ["gateway:gpu:attach"] } },
   );
   expect(granted.statusCode).toBe(200);
@@ -148,6 +111,8 @@ describe("gateway gpu attach", () => {
       body: { ownerSub: usernameless.id, resourceName: "rig-1a2b" },
     });
     expect(res.statusCode).toBe(400);
+    const body = res.json() as { error: { code: string } };
+    expect(body.error.code).toBe("RES_017");
   });
 
   it("refuses an invalid node name", async () => {
@@ -156,5 +121,12 @@ describe("gateway gpu attach", () => {
       body: { ownerSub: owner.id, resourceName: "Bad_Name" },
     });
     expect(res.statusCode).toBe(400);
+    const body = res.json() as {
+      error: { code: string; details?: { fieldErrors?: unknown } };
+    };
+    expect(body.error.code).toBe("APP_001");
+    expect(body.error.details?.fieldErrors).toMatchObject({
+      resourceName: expect.any(Array),
+    });
   });
 });

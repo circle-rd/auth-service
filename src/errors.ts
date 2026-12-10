@@ -225,10 +225,10 @@ export const ERR = {
     new ApiError(409, "RES_019", msg),
   RES_020: (msg = "Only a revoked or expired grant can be deleted") =>
     new ApiError(409, "RES_020", msg),
-  RES_022: (msg = "The provider is not the owner of this resource") =>
-    new ApiError(403, "RES_022", msg),
   RES_023: (msg = "Provider attribution is not supported for this resource") =>
     new ApiError(400, "RES_023", msg),
+  RES_024: (msg = "The provider is not the owner of this resource") =>
+    new ApiError(403, "RES_024", msg),
 
   // ── KEY ───────────────────────────────────────────────────────────────────
   KEY_001: (msg = "Malformed, unknown or revoked gateway key") =>

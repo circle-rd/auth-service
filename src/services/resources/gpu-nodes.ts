@@ -11,6 +11,7 @@ import {
   createResource,
   findResourceByUri,
   markResourceValidated,
+  type ResourceView,
 } from "./registry.js";
 import { buildResourceUri, userNamespace } from "./uri.js";
 
@@ -21,6 +22,43 @@ export interface GpuNodeDeclaration {
   resourceUri: string;
   resourceName: string;
   created: boolean;
+}
+
+interface GpuNodeOwner {
+  ownerSub: string;
+  catalogueId: string;
+  resourceName: string;
+}
+
+/**
+ * Adopt a resource that already holds the node URI. The URI is unique across
+ * applications, so a resource owned by someone else, or declared outside the
+ * catalogue, is refused instead of being handed back to the caller.
+ */
+async function adoptGpuNode(
+  existing: ResourceView,
+  owner: GpuNodeOwner,
+): Promise<GpuNodeDeclaration> {
+  if (
+    existing.applicationId !== owner.catalogueId ||
+    existing.ownerType !== "user" ||
+    existing.ownerId !== owner.ownerSub
+  ) {
+    throw ERR.RES_001("The GPU resource URI is already taken");
+  }
+  if (existing.status === "disabled") {
+    throw ERR.RES_001("The GPU resource is disabled");
+  }
+  const resource =
+    existing.status === "validated"
+      ? existing
+      : await markResourceValidated(existing.id);
+  return {
+    resourceId: resource.id,
+    resourceUri: resource.uri,
+    resourceName: owner.resourceName,
+    created: false,
+  };
 }
 
 /**
@@ -44,38 +82,35 @@ export async function declareGpuNode(input: {
 
   const catalogueId = await findCatalogueApplicationId();
   if (!catalogueId) throw ERR.RES_004();
+  const owner: GpuNodeOwner = {
+    ownerSub: input.ownerSub,
+    catalogueId,
+    resourceName,
+  };
 
   const existing = await findResourceByUri(uri);
-  if (existing) {
-    if (existing.ownerType !== "user" || existing.ownerId !== input.ownerSub) {
-      throw ERR.RES_001("The GPU resource URI is already taken");
-    }
-    if (existing.status === "disabled") {
-      throw ERR.RES_001("The GPU resource is disabled");
-    }
-    const resource =
-      existing.status === "validated"
-        ? existing
-        : await markResourceValidated(existing.id);
-    return {
-      resourceId: resource.id,
-      resourceUri: resource.uri,
-      resourceName,
-      created: false,
-    };
-  }
+  if (existing) return adoptGpuNode(existing, owner);
 
   await ensureCatalogueMember(input.ownerSub);
 
-  const created = await createResource({
-    applicationId: catalogueId,
-    scheme: "gpu",
-    locator,
-    displayName: resourceName,
-    ownerType: "user",
-    ownerId: input.ownerSub,
-    metadata: { node: true },
-  });
+  let created: ResourceView;
+  try {
+    created = await createResource({
+      applicationId: catalogueId,
+      scheme: "gpu",
+      locator,
+      displayName: resourceName,
+      ownerType: "user",
+      ownerId: input.ownerSub,
+      metadata: { node: true },
+    });
+  } catch (err) {
+    // A concurrent attach won the unique URI between the lookup and the insert.
+    if (!(err instanceof ApiError && err.code === "RES_003")) throw err;
+    const winner = await findResourceByUri(uri);
+    if (!winner) throw err;
+    return adoptGpuNode(winner, owner);
+  }
   const resource = await markResourceValidated(created.id);
 
   const autoShare = await listAutoShareApplicationSlugs();
@@ -89,17 +124,12 @@ export async function declareGpuNode(input: {
         permission: "read",
       });
     } catch (err) {
-      if (
-        err instanceof ApiError &&
-        (err.code === "RES_001" || err.code === "RES_008")
-      ) {
-        logger.warn(
-          { err, resourceId: resource.id, application: applicationSlug },
-          "[res] GPU node could not be shared with application",
-        );
-        continue;
-      }
-      throw err;
+      // The node is committed: failing here would make the relay retry, find
+      // the resource and never retry the grant. The owner can still share it.
+      logger.warn(
+        { err, resourceId: resource.id, application: applicationSlug },
+        "[res] GPU node could not be shared with application",
+      );
     }
   }
 

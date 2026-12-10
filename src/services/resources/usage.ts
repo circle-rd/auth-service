@@ -194,7 +194,7 @@ export async function recordUsageEvent(
       resource.ownerType !== "user" ||
       resource.ownerId !== input.providerSub
     ) {
-      throw ERR.RES_022();
+      throw ERR.RES_024();
     }
   }
   const access = await evaluateResourceAccess({

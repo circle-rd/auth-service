@@ -9,6 +9,16 @@ vi.hoisted(() => {
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
 });
 
+import type * as GrantsModule from "../services/resources/grants.js";
+
+vi.mock("../services/resources/grants.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GrantsModule>();
+  return {
+    ...actual,
+    createResourceGrant: vi.fn(actual.createResourceGrant),
+  };
+});
+
 import { db } from "../db/index.js";
 import { member, organization, user as userTable } from "../db/auth-schema.js";
 import { resourceGrants, resources } from "../db/resource-schema.js";
@@ -20,6 +30,10 @@ import {
 } from "../services/resources/catalogue-app.js";
 import { authorize } from "../services/resources/policy.js";
 import { createResourceGrant } from "../services/resources/grants.js";
+import {
+  createResource,
+  markResourceValidated,
+} from "../services/resources/registry.js";
 import {
   enableSchemeForApplication,
   syncBuiltinSchemes,
@@ -174,6 +188,73 @@ describe("GPU node declaration", () => {
     await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     expect(await grantsOf()).toEqual([]);
   });
+
+  it("keeps the node when a grant cannot be created", async () => {
+    await seedSdkApplication();
+    vi.mocked(createResourceGrant).mockRejectedValueOnce(
+      new Error("connection reset"),
+    );
+    const declaration = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    expect(declaration.created).toBe(true);
+    expect(await db.select().from(resources)).toHaveLength(1);
+    expect(await grantsOf()).toEqual([]);
+  });
+
+  it("adopts the node a concurrent attach created", async () => {
+    await seedSdkApplication();
+    const declarations = await Promise.all([
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+    ]);
+    const [first, second] = declarations;
+    expect(first!.resourceId).toBe(second!.resourceId);
+    expect(declarations.map((d) => d.created).sort()).toEqual([false, true]);
+    expect(await db.select().from(resources)).toHaveLength(1);
+  });
+
+  it("refuses a URI already held outside the catalogue", async () => {
+    const appId = await seedSdkApplication();
+    const foreign = await createResource({
+      applicationId: appId,
+      scheme: "gpu",
+      locator: "u-alice/rig-1a2b",
+      displayName: "rig-1a2b",
+      ownerType: "user",
+      ownerId: "alice-id",
+    });
+    await markResourceValidated(foreign.id);
+    await expect(
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+    ).rejects.toMatchObject({ code: "RES_001" });
+  });
+
+  it("binds the locator to the owner's username", async () => {
+    const appId = await seedSdkApplication();
+    await expect(
+      createResource({
+        applicationId: appId,
+        scheme: "gpu",
+        locator: "u-bob/rig-1a2b",
+        displayName: "rig-1a2b",
+        ownerType: "user",
+        ownerId: "alice-id",
+      }),
+    ).rejects.toMatchObject({ code: "RES_005" });
+    await expect(
+      createResource({
+        applicationId: appId,
+        scheme: "gpu",
+        locator: "u-alice/rig-1a2b",
+        displayName: "rig-1a2b",
+        ownerType: "application",
+        ownerId: appId,
+      }),
+    ).rejects.toMatchObject({ code: "RES_005" });
+    expect(await db.select().from(resources)).toEqual([]);
+  });
 });
 
 describe("GPU node authorization", () => {
@@ -280,7 +361,7 @@ describe("GPU usage attribution", () => {
     await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     await expect(
       recordUsageEvent(await usageInput("c".repeat(64), "bob-id")),
-    ).rejects.toThrow(/not the owner/);
+    ).rejects.toMatchObject({ code: "RES_024" });
   });
 
   it("rejects a provider attribution on a non-GPU resource", async () => {

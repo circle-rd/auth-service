@@ -1126,3 +1126,15 @@ CREATE INDEX "ssh_sessions_resource_idx" ON "ssh_sessions" USING btree ("resourc
 CREATE INDEX "ssh_sessions_subject_idx" ON "ssh_sessions" USING btree ("subject_id","started_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "ssh_share_details_meta_user_idx" ON "ssh_share_details" USING btree ("meta_user");--> statement-breakpoint
 CREATE INDEX "ssh_share_details_resource_idx" ON "ssh_share_details" USING btree ("resource_id");
+CREATE TABLE "team_member_bans" (
+	"organization_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"banned_by" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "team_member_bans_organization_id_user_id_pk" PRIMARY KEY("organization_id","user_id")
+);
+--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_banned_by_user_id_fk" FOREIGN KEY ("banned_by") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "team_member_bans_user_idx" ON "team_member_bans" USING btree ("user_id");--> statement-breakpoint

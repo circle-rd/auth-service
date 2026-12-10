@@ -592,6 +592,32 @@ export const teamInvitationTokens = pgTable(
   ],
 );
 
+// ── Team member bans ──────────────────────────────────────────────────────────
+// A banned member loses the membership and cannot rejoin the team (invitation
+// token or public join) until the row is removed. The user id is kept so the
+// ban binds to the account, not to an e-mail address.
+export const teamMemberBans = pgTable(
+  "team_member_bans",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    bannedBy: text("banned_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.userId] }),
+    index("team_member_bans_user_idx").on(t.userId),
+  ],
+);
+
 // ── Stripe Events ─────────────────────────────────────────────────────────────
 // Idempotency ledger keyed by the Stripe event id. A webhook event is recorded
 // before it is handled; Stripe's at-least-once retries are then deduplicated

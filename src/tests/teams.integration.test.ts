@@ -919,3 +919,146 @@ describe("application teams flag and bearer scope", () => {
     expect(refused.body).toMatchObject({ error: { code: "AUTH_011" } });
   });
 });
+
+describe("team member listing and ban", () => {
+  interface MemberRow {
+    id: string;
+    username: string | null;
+    displayName: string;
+    role: string;
+    joinedAt: string;
+  }
+
+  async function listMembers(
+    actor: Actor,
+    teamId: string,
+    query = "",
+  ) {
+    const res = await api<{ members: MemberRow[]; total: number }>(
+      "GET",
+      `/api/user/organizations/${teamId}/members${query}`,
+      { cookie: actor.cookie },
+    );
+    return res;
+  }
+
+  async function createTeamWithMembers(name: string, members: Actor[]) {
+    const team = await createTeam(alice, name);
+    const token = await issueToken(alice, team.id);
+    for (const participant of members) {
+      const joined = await join(participant, token);
+      expect(joined.status, JSON.stringify(joined.body)).toBe(201);
+    }
+    return team;
+  }
+
+  async function banMember(actor: Actor, teamId: string, memberId: string) {
+    return api("POST", `/api/user/organizations/${teamId}/members/${memberId}/ban`, {
+      cookie: actor.cookie,
+    });
+  }
+
+  it("paginates members and filters by search", async () => {
+    const team = await createTeamWithMembers("Paged Team", [bob, carol, dave]);
+
+    const page0 = await listMembers(alice, team.id, "?limit=2&offset=0");
+    expect(page0.status).toBe(200);
+    expect(page0.body.total).toBe(4);
+    expect(page0.body.members).toHaveLength(2);
+
+    const page1 = await listMembers(alice, team.id, "?limit=2&offset=2");
+    expect(page1.body.total).toBe(4);
+    expect(page1.body.members).toHaveLength(2);
+    const ids = new Set([...page0.body.members, ...page1.body.members].map((m) => m.id));
+    expect(ids.size).toBe(4);
+
+    const page2 = await listMembers(alice, team.id, "?limit=2&offset=4");
+    expect(page2.body.members).toHaveLength(0);
+    expect(page2.body.total).toBe(4);
+
+    const filtered = await listMembers(alice, team.id, "?query=bob");
+    expect(filtered.body.total).toBe(1);
+    expect(filtered.body.members[0]?.displayName).toContain("bob");
+  });
+
+  it("refuses to list members to a non-member", async () => {
+    const team = await createTeam(alice, "Private Members Team");
+    const res = await listMembers(bob, team.id);
+    expect(res.status).toBe(404);
+  });
+
+  it("bans a member, removes them and blocks re-joining by invitation", async () => {
+    const team = await createTeamWithMembers("Ban Invite Team", [bob]);
+    const before = await listMembers(alice, team.id);
+    const target = before.body.members.find((m) => m.displayName.includes("bob"));
+    expect(target).toBeDefined();
+
+    const banned = await banMember(alice, team.id, target!.id);
+    expect(banned.status).toBe(204);
+
+    const after = await listMembers(alice, team.id);
+    expect(after.body.total).toBe(1);
+    expect(after.body.members.some((m) => m.id === target!.id)).toBe(false);
+
+    const token = await issueToken(alice, team.id);
+    const rejoin = await join(bob, token);
+    expect(rejoin.status).toBe(403);
+    expect(rejoin.body).toMatchObject({ error: { code: "ORG_018" } });
+  });
+
+  it("blocks a banned user from joining a public team", async () => {
+    const team = await createTeamWithMembers("Ban Public Team", [bob]);
+    const listed = await listMembers(alice, team.id);
+    const target = listed.body.members.find((m) => m.displayName.includes("bob"));
+    expect(target).toBeDefined();
+    expect((await banMember(alice, team.id, target!.id)).status).toBe(204);
+
+    expect((await setPublic(alice, team.id, true)).status).toBe(200);
+    const rejoin = await joinPublic(bob, team.id);
+    expect(rejoin.status).toBe(403);
+    expect(rejoin.body).toMatchObject({ error: { code: "ORG_018" } });
+    expect((await setPublic(alice, team.id, false)).status).toBe(200);
+  });
+
+  it("forbids banning the owner and forbids non-privileged actors", async () => {
+    const team = await createTeamWithMembers("Ban ACL Team", [bob, carol]);
+    const listed = await listMembers(alice, team.id);
+    const owner = listed.body.members.find((m) => m.role === "owner");
+    const bobRow = listed.body.members.find((m) => m.displayName.includes("bob"));
+    const carolRow = listed.body.members.find((m) => m.displayName.includes("carol"));
+    expect(owner && bobRow && carolRow).toBeTruthy();
+
+    // A plain member cannot ban anyone.
+    const byMember = await banMember(bob, team.id, carolRow!.id);
+    expect(byMember.status).toBe(403);
+
+    // An owner cannot be banned.
+    const banOwner = await banMember(alice, team.id, owner!.id);
+    expect(banOwner.status).toBe(403);
+  });
+
+  it("lets an admin ban a member but neither an owner nor another admin", async () => {
+    const team = await createTeamWithMembers("Ban Admin Team", [bob]);
+    // Promote dave and carol to admin of the team.
+    for (const actor of [dave, carol]) {
+      const promoted = await api("POST", `/api/admin/organizations/${team.id}/members`, {
+        cookie: superadmin.cookie,
+        body: { userId: actor.id, role: "admin" },
+      });
+      expect(promoted.status).toBe(201);
+    }
+
+    const listed = await listMembers(alice, team.id);
+    const bobRow = listed.body.members.find((m) => m.displayName.includes("bob"));
+    const carolRow = listed.body.members.find((m) => m.displayName.includes("carol"));
+    const aliceRow = listed.body.members.find((m) => m.role === "owner");
+    expect(bobRow && carolRow && aliceRow).toBeTruthy();
+
+    // Admin bans a plain member: allowed.
+    expect((await banMember(dave, team.id, bobRow!.id)).status).toBe(204);
+    // Admin cannot ban the owner.
+    expect((await banMember(dave, team.id, aliceRow!.id)).status).toBe(403);
+    // Admin cannot ban another admin.
+    expect((await banMember(dave, team.id, carolRow!.id)).status).toBe(403);
+  });
+});

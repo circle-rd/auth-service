@@ -11,6 +11,7 @@ import {
   teamFilterSchema,
 } from "../services/organization-fields.js";
 import {
+  banTeamMember,
   createTeam,
   deleteTeam,
   issueInvitationToken,
@@ -54,6 +55,12 @@ const discoverQuerySchema = z.object({
 });
 
 const updateTeamSchema = z.object({ public: z.boolean() }).strict();
+
+const membersQuerySchema = z.object({
+  query: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).default(0),
+});
 
 export async function userOrganizationRoutes(
   fastify: FastifyInstance,
@@ -171,7 +178,7 @@ export async function userOrganizationRoutes(
     });
   });
 
-  // GET /api/user/organizations/:id/members — members of a team, visible to its members
+  // GET /api/user/organizations/:id/members — members of a team, searchable and paged
   fastify.get<{ Params: { id: string } }>(
     "/:id/members",
     async (req, reply) => {
@@ -182,9 +189,28 @@ export async function userOrganizationRoutes(
       );
       if (!userId) return;
 
-      await reply.send({
-        members: await listTeamMembers(userId, req.params.id),
-      });
+      const parsed = membersQuerySchema.safeParse(req.query);
+      if (!parsed.success) throw ERR.ORG_003("Invalid members query");
+
+      await reply.send(
+        await listTeamMembers(userId, req.params.id, parsed.data),
+      );
+    },
+  );
+
+  // POST /api/user/organizations/:id/members/:memberId/ban — remove a member and forbid re-joining
+  fastify.post<{ Params: { id: string; memberId: string } }>(
+    "/:id/members/:memberId/ban",
+    async (req, reply) => {
+      const userId = await requireUserOrBearer(
+        req,
+        reply,
+        ORGANIZATION_SELF_SCOPE,
+      );
+      if (!userId) return;
+
+      await banTeamMember(userId, req.params.id, req.params.memberId);
+      await reply.status(204).send();
     },
   );
 

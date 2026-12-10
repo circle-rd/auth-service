@@ -18,6 +18,7 @@ const {
   mockRevoke,
   mockList,
   mockListMembers,
+  mockBanMember,
   mockDiscover,
   mockSetVisibility,
   mockJoinPublic,
@@ -30,6 +31,7 @@ const {
   mockRevoke: vi.fn(),
   mockList: vi.fn(),
   mockListMembers: vi.fn(),
+  mockBanMember: vi.fn(),
   mockDiscover: vi.fn(),
   mockSetVisibility: vi.fn(),
   mockJoinPublic: vi.fn(),
@@ -45,6 +47,7 @@ vi.mock("../services/teams.js", () => ({
   issueInvitationToken: mockIssue,
   revokeInvitationToken: mockRevoke,
   listTeamMembers: mockListMembers,
+  banTeamMember: mockBanMember,
   listDiscoverableTeams: mockDiscover,
   setTeamVisibility: mockSetVisibility,
   joinPublicTeam: mockJoinPublic,
@@ -241,33 +244,64 @@ describe("team membership and invitation token", () => {
     expect(mockIssue).toHaveBeenCalledWith("user-1", "team-1");
   });
 
-  it("lists the members of a team", async () => {
-    mockListMembers.mockResolvedValueOnce([
-      {
-        username: "ada",
-        displayName: "Ada Lovelace",
-        role: "owner",
-        joinedAt: new Date("2026-11-20T10:00:00.000Z"),
-      },
-    ]);
+  it("lists the members of a team with pagination", async () => {
+    mockListMembers.mockResolvedValueOnce({
+      members: [
+        {
+          id: "member-1",
+          username: "ada",
+          displayName: "Ada Lovelace",
+          role: "owner",
+          joinedAt: new Date("2026-11-20T10:00:00.000Z"),
+        },
+      ],
+      total: 42,
+    });
 
     const res = await app.inject({
       method: "GET",
-      url: "/api/user/organizations/team-1/members",
+      url: "/api/user/organizations/team-1/members?query=ada&limit=10&offset=20",
     });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       members: [
         {
+          id: "member-1",
           username: "ada",
           displayName: "Ada Lovelace",
           role: "owner",
           joinedAt: "2026-11-20T10:00:00.000Z",
         },
       ],
+      total: 42,
     });
-    expect(mockListMembers).toHaveBeenCalledWith("user-1", "team-1");
+    expect(mockListMembers).toHaveBeenCalledWith("user-1", "team-1", {
+      query: "ada",
+      limit: 10,
+      offset: 20,
+    });
+  });
+
+  it("refuses an invalid members query", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/user/organizations/team-1/members?limit=999",
+    });
+    expect(res.statusCode).toBe(400);
+    expect(mockListMembers).not.toHaveBeenCalled();
+  });
+
+  it("bans a member of a team", async () => {
+    mockBanMember.mockResolvedValueOnce(undefined);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/user/organizations/team-1/members/member-2/ban",
+    });
+
+    expect(res.statusCode).toBe(204);
+    expect(mockBanMember).toHaveBeenCalledWith("user-1", "team-1", "member-2");
   });
 
   it("revokes the invitation token with 204", async () => {

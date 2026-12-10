@@ -181,6 +181,8 @@ export const ERR = {
   ORG_017: (
     msg = "Only a platform administrator or the team owner can delete this team",
   ) => new ApiError(403, "ORG_017", msg),
+  ORG_018: (msg = "You are not allowed to join this team") =>
+    new ApiError(403, "ORG_018", msg),
   // ── RES ───────────────────────────────────────────────────────────────────
   RES_001: (msg = "Invalid resource data", details?: unknown) =>
     new ApiError(400, "RES_001", msg, details),

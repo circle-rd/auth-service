@@ -7,46 +7,45 @@ import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
 import { loadSharingApplicationForClient } from "../services/resources/application-scope.js";
 import { signDecision } from "../services/resources/decision-token.js";
 import {
-  declareGpuPools,
-  findGpuTeam,
-  isTeamMemberOfPool,
-} from "../services/resources/gpu-pools.js";
+  declareGpuNode,
+  GPU_RESOURCE_NAME_RE,
+} from "../services/resources/gpu-nodes.js";
 import { authorize } from "../services/resources/policy.js";
 import { recordAccessEvent } from "../services/resources/usage.js";
-import { buildResourceUri } from "../services/resources/uri.js";
+import { parseResourceUri } from "../services/resources/uri.js";
 
 const INTERNAL_RATE_LIMIT = {
   rateLimit: { max: 6000, timeWindow: "1 minute" },
 };
 
-const POOL_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
-
 const authorizeBodySchema = z
   .object({
     token: z.string().min(20).max(8192),
-    pool: z.string().regex(POOL_SLUG_RE),
+    resource: z
+      .string()
+      .min(1)
+      .max(512)
+      .refine((value) => {
+        try {
+          return parseResourceUri(value).scheme === "gpu";
+        } catch {
+          return false;
+        }
+      }, "A gpu:// resource URI is required"),
   })
   .strict();
 
 const attachBodySchema = z
   .object({
     ownerSub: z.string().trim().min(1).max(256),
-    teamSlug: z.string().regex(POOL_SLUG_RE),
-  })
-  .strict();
-
-const poolsSyncBodySchema = z
-  .object({
-    pools: z
-      .array(z.object({ teamSlug: z.string().regex(POOL_SLUG_RE) }).strict())
-      .max(500),
+    resourceName: z.string().regex(GPU_RESOURCE_NAME_RE),
   })
   .strict();
 
 /**
  * Machine API behind the relay's GPU gateway. The relay verifies the user token
- * offline first, then asks auth-service for the fail-closed decision and for the
- * pool declaration. The user identity always comes from the forwarded token.
+ * offline first, then asks auth-service for the fail-closed decision. The user
+ * identity always comes from the forwarded token.
  */
 export async function gatewayGpuRoutes(
   fastify: FastifyInstance,
@@ -75,14 +74,9 @@ export async function gatewayGpuRoutes(
           "The token was not issued to an application with resource sharing",
         );
       }
-      const team = await findGpuTeam(body.pool);
-      if (!team) {
-        await reply.send({ decision: "deny" });
-        return;
-      }
+      const resourceUri = body.resource;
       const audience = config.gpu.relayUrl;
       if (!audience) throw ERR.SRV_001();
-      const resourceUri = buildResourceUri("gpu", team.slug);
       const decision = await authorize({
         subjectId: verified.userId,
         caller: { id: application.id, slug: application.slug },
@@ -158,32 +152,11 @@ export async function gatewayGpuRoutes(
         "gateway:gpu:attach",
       );
       const body = attachBodySchema.parse(req.body);
-      const team = await findGpuTeam(body.teamSlug);
-      if (!team) throw ERR.RES_021();
-      if (!(await isTeamMemberOfPool(body.ownerSub, team.slug))) {
-        throw ERR.RES_022();
-      }
-      await reply.send({
-        teamId: team.id,
-        teamSlug: team.slug,
-        teamName: team.name,
+      const declared = await declareGpuNode({
+        ownerSub: body.ownerSub,
+        resourceName: body.resourceName,
       });
-    },
-  );
-
-  fastify.post(
-    "/gpu/pools/sync",
-    { config: INTERNAL_RATE_LIMIT },
-    async (req, reply) => {
-      await requireMachineScope(
-        req.headers.authorization,
-        "gateway:gpu:attach",
-      );
-      const body = poolsSyncBodySchema.parse(req.body);
-      const pools = await declareGpuPools(
-        body.pools.map((pool) => pool.teamSlug),
-      );
-      await reply.send({ pools });
+      await reply.send(declared);
     },
   );
 }

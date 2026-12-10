@@ -13,9 +13,10 @@ const MCP_LOCATOR_RE =
 const SSH_LOCATOR_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const EXTERNAL_LOCATOR_RE = /^[A-Za-z0-9._~:@/-]{1,255}$/;
 const FILE_LOCATOR_RE = /^\/[^\0]{1,254}$/;
-// The GPU pool locator is the team slug; team slugs are immutable once the
-// organization exists, so the URI cannot drift from its resource.
-const GPU_LOCATOR_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// The GPU locator names the owning user's node: `u-<username>/<node-name>`.
+// A username can change only while its owner holds no `u-<username>/` resource
+// (assertUsernameChangeAllowed in services/usernames.ts), so the URI cannot drift.
+const GPU_LOCATOR_RE = /^u-[a-z0-9_-]{1,63}\/[a-z0-9][a-z0-9-]{0,62}$/;
 
 export interface ParsedResourceUri {
   scheme: string;

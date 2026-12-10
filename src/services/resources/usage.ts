@@ -23,7 +23,6 @@ import {
 import { user as userTable } from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import { logger } from "../../logger.js";
-import { isOrganizationMember } from "./authority.js";
 import { sweepResourceGrantRetention } from "./retention.js";
 import {
   applicationScope,
@@ -190,12 +189,12 @@ export async function recordUsageEvent(
     throw ERR.RES_023();
   }
   if (input.providerSub !== undefined && input.providerSub !== null) {
-    const teamId = resource.metadata?.teamId;
+    // The provider of a GPU job is the node that served it: the resource owner.
     if (
-      typeof teamId !== "string" ||
-      !(await isOrganizationMember(input.providerSub, teamId))
+      resource.ownerType !== "user" ||
+      resource.ownerId !== input.providerSub
     ) {
-      throw ERR.RES_022();
+      throw ERR.RES_024();
     }
   }
   const access = await evaluateResourceAccess({

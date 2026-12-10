@@ -87,8 +87,8 @@ export const BUILTIN_SCHEMES = [
   {
     scheme: "gpu",
     adapter: "gpu",
-    displayName: "GPU pool",
-    description: "The GPUs a team shares through the reverse relay.",
+    displayName: "GPU node",
+    description: "A GPU node its owner shares through the reverse relay.",
     icon: "cpu",
     environmentFlag: "RESOURCE_SCHEMES_ENABLED",
     validatorClientId: "gpu-relay",

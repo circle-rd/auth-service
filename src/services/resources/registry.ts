@@ -119,7 +119,13 @@ export async function createResource(
     .where(eq(applications.id, input.applicationId))
     .limit(1);
   if (!app) throw ERR.RES_004();
-  if (adapterForScheme(input.scheme) === "litellm") {
+  const adapter = adapterForScheme(input.scheme);
+  if (adapter === "gpu" && input.ownerType !== "user") {
+    // A `gpu://u-<username>/<name>` locator names an account, never an
+    // application: an application-owned GPU resource could not be reached.
+    throw ERR.RES_005("A GPU resource must be owned by a user");
+  }
+  if (adapter === "litellm" || adapter === "gpu") {
     // The namespace follows the owner: an application's slug, or the namespace
     // of the user who owns the resource.
     const namespace =

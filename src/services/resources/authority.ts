@@ -7,11 +7,7 @@ import {
   userAppRoles,
   userApplications,
 } from "../../db/schema.js";
-import {
-  member,
-  organization,
-  user as userTable,
-} from "../../db/auth-schema.js";
+import { member, user as userTable } from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import type { ResourceOwnerType, ResourceSubjectType } from "./types.js";
 import { ADMIN_ROLES, hasAnyRole } from "../roles.js";
@@ -307,28 +303,6 @@ async function audienceWithinReach(
     default:
       return false;
   }
-}
-
-export interface TeamFact {
-  id: string;
-  slug: string;
-  name: string;
-}
-
-/** A team (an organization with the `team` flag) by its immutable slug. */
-export async function findTeamBySlug(slug: string): Promise<TeamFact | null> {
-  const [row] = await db
-    .select({
-      id: organization.id,
-      slug: organization.slug,
-      name: organization.name,
-      team: organization.team,
-    })
-    .from(organization)
-    .where(eq(organization.slug, slug))
-    .limit(1);
-  if (!row?.team) return null;
-  return { id: row.id, slug: row.slug, name: row.name };
 }
 
 export async function isOrganizationMember(

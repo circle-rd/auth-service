@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { config } from "../../config.js";
+import { ERR } from "../../errors.js";
 import { db } from "../../db/index.js";
-import { applications } from "../../db/schema.js";
+import { applications, userApplications } from "../../db/schema.js";
 import { logger } from "../../logger.js";
 import { enableSchemeForApplication } from "./scheme-service.js";
 
@@ -14,6 +15,20 @@ import { enableSchemeForApplication } from "./scheme-service.js";
 export const CATALOGUE_SLUG = "catalogue";
 const CATALOGUE_NAME = "Catalogue";
 const CATALOGUE_SCHEMES = ["llm", "agent", "mcp", "gpu"] as const;
+
+/**
+ * Make the user an active member of the catalogue application so they may own
+ * resources there. Idempotent.
+ */
+export async function ensureCatalogueMember(userId: string): Promise<string> {
+  const catalogueId = await findCatalogueApplicationId();
+  if (!catalogueId) throw ERR.RES_004();
+  await db
+    .insert(userApplications)
+    .values({ userId, applicationId: catalogueId, isActive: true })
+    .onConflictDoNothing();
+  return catalogueId;
+}
 
 /** The catalogue application id, or null before bootstrap created it. */
 export async function findCatalogueApplicationId(): Promise<string | null> {

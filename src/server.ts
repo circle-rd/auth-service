@@ -35,6 +35,7 @@ import { gatewayInternalRoutes } from "./routes/gateway-internal.js";
 import { developerApplicationRoutes } from "./routes/developer/applications.js";
 import { mcpRoutes } from "./mcp/routes.js";
 import { gatewayResourceRoutes } from "./routes/gateway-resources.js";
+import { gatewayAccessibleRoutes } from "./routes/gateway-accessible.js";
 import { gatewayGpuRoutes } from "./routes/gateway-gpu.js";
 import { appBillingRoutes } from "./routes/app-billing.js";
 import { appConsumptionRoutes } from "./routes/app-consumption.js";
@@ -234,6 +235,9 @@ export async function buildServer(
         prefix: "/api/internal/gateway",
       });
     }
+    await fastify.register(gatewayAccessibleRoutes, {
+      prefix: "/api/internal/gateway",
+    });
     if (config.resources.enabledSchemes.includes("gpu")) {
       await fastify.register(gatewayGpuRoutes, {
         prefix: "/api/internal/gateway",

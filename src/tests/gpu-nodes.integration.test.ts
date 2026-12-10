@@ -9,20 +9,31 @@ vi.hoisted(() => {
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
 });
 
+import type * as GrantsModule from "../services/resources/grants.js";
+
+vi.mock("../services/resources/grants.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GrantsModule>();
+  return {
+    ...actual,
+    createResourceGrant: vi.fn(actual.createResourceGrant),
+  };
+});
+
 import { db } from "../db/index.js";
 import { member, organization, user as userTable } from "../db/auth-schema.js";
 import { resourceGrants, resources } from "../db/resource-schema.js";
 import { applications, userApplications } from "../db/schema.js";
-import {
-  declareGpuPools,
-  findGpuTeam,
-  isTeamMemberOfPool,
-} from "../services/resources/gpu-pools.js";
+import { declareGpuNode } from "../services/resources/gpu-nodes.js";
 import {
   CATALOGUE_SLUG,
   ensureCatalogueApplication,
 } from "../services/resources/catalogue-app.js";
 import { authorize } from "../services/resources/policy.js";
+import { createResourceGrant } from "../services/resources/grants.js";
+import {
+  createResource,
+  markResourceValidated,
+} from "../services/resources/registry.js";
 import {
   enableSchemeForApplication,
   syncBuiltinSchemes,
@@ -32,19 +43,20 @@ import { cleanDb } from "./helpers/db.js";
 
 const RELAY = "https://relay.example";
 
-async function seedUser(id: string): Promise<void> {
+async function seedUser(id: string, username: string | null): Promise<void> {
   await db.insert(userTable).values({
     id,
     name: id,
     email: `${id}@example.com`,
     emailVerified: true,
     role: "user",
+    username: username ?? null,
     createdAt: new Date(),
     updatedAt: new Date(),
   });
 }
 
-async function seedTeam(
+async function seedOrg(
   id: string,
   slug: string,
   memberIds: readonly string[],
@@ -93,10 +105,9 @@ beforeEach(async () => {
   await cleanDb();
   await syncBuiltinSchemes();
   await ensureCatalogueApplication();
-  await seedUser("alice-id");
-  await seedUser("bob-id");
-  await seedTeam("team-a-id", "team-a", ["alice-id"]);
-  await seedTeam("team-b-id", "team-b", []);
+  await seedUser("alice-id", "alice");
+  await seedUser("bob-id", "bob");
+  await seedUser("noname-id", null);
 });
 
 const grantsOf = () =>
@@ -110,23 +121,21 @@ const grantsOf = () =>
     .from(resourceGrants)
     .orderBy(resourceGrants.subjectType, resourceGrants.subjectId);
 
-describe("GPU pool declaration", () => {
-  it("declares a validated pool owned by the catalogue and shares it with the team", async () => {
+describe("GPU node declaration", () => {
+  it("declares a validated user-owned resource and auto-shares it with opted-in applications", async () => {
     await seedSdkApplication();
-    const pools = await declareGpuPools(["team-a"]);
-    expect(pools).toHaveLength(1);
-    expect(pools[0]?.uri).toBe("gpu://team-a");
-    const [catalogue] = await db
-      .select({ id: applications.id })
-      .from(applications)
-      .where(eq(applications.slug, CATALOGUE_SLUG));
+    const declaration = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    expect(declaration.resourceUri).toBe("gpu://u-alice/rig-1a2b");
+    expect(declaration.created).toBe(true);
     const [resource] = await db.select().from(resources);
     expect(resource).toMatchObject({
-      uri: "gpu://team-a",
+      uri: "gpu://u-alice/rig-1a2b",
       scheme: "gpu",
-      ownerType: "application",
-      ownerId: catalogue!.id,
-      applicationId: catalogue!.id,
+      ownerType: "user",
+      ownerId: "alice-id",
       status: "validated",
     });
     expect(await grantsOf()).toEqual([
@@ -134,23 +143,35 @@ describe("GPU pool declaration", () => {
         subjectType: "application",
         subjectId: "raiversed",
         permission: "read",
-        createdBy: "system:gpu-pools",
-      },
-      {
-        subjectType: "organization",
-        subjectId: "team-a-id",
-        permission: "read",
-        createdBy: "system:gpu-pools",
+        createdBy: "alice-id",
       },
     ]);
   });
 
-  it("is idempotent", async () => {
+  it("is idempotent and keeps the existing resource on re-attach", async () => {
     await seedSdkApplication();
-    await declareGpuPools(["team-a"]);
-    await declareGpuPools(["team-a"]);
+    const first = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    const second = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    expect(second.created).toBe(false);
+    expect(second.resourceId).toBe(first.resourceId);
     expect(await db.select().from(resources)).toHaveLength(1);
-    expect(await grantsOf()).toHaveLength(2);
+    expect(await grantsOf()).toHaveLength(1);
+  });
+
+  it("rejects invalid node names and owners without a username", async () => {
+    await seedSdkApplication();
+    await expect(
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "Bad_Name" }),
+    ).rejects.toThrow(/must match/);
+    await expect(
+      declareGpuNode({ ownerSub: "noname-id", resourceName: "rig-1a2b" }),
+    ).rejects.toThrow(/[Uu]sername/);
   });
 
   it("does not share with an application that did not opt in", async () => {
@@ -164,38 +185,84 @@ describe("GPU pool declaration", () => {
       })
       .returning({ id: applications.id });
     await enableSchemeForApplication(other!.id, "gpu");
-    await declareGpuPools(["team-a"]);
-    const shared = await grantsOf();
-    expect(shared.map((grant) => grant.subjectId)).toEqual(["team-a-id"]);
+    await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
+    expect(await grantsOf()).toEqual([]);
   });
 
-  it("refuses an organization that is not a team", async () => {
-    await db.insert(organization).values({
-      id: "company-id",
-      name: "Company",
-      slug: "company",
-      team: false,
-      createdAt: new Date(),
+  it("keeps the node when a grant cannot be created", async () => {
+    await seedSdkApplication();
+    vi.mocked(createResourceGrant).mockRejectedValueOnce(
+      new Error("connection reset"),
+    );
+    const declaration = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
     });
-    await expect(declareGpuPools(["company"])).rejects.toThrow(/not found/);
-    await expect(declareGpuPools(["missing"])).rejects.toThrow(/not found/);
+    expect(declaration.created).toBe(true);
+    expect(await db.select().from(resources)).toHaveLength(1);
+    expect(await grantsOf()).toEqual([]);
   });
-});
 
-describe("GPU pool membership", () => {
-  it("admits a member and refuses everyone else", async () => {
-    expect(await isTeamMemberOfPool("alice-id", "team-a")).toBe(true);
-    expect(await isTeamMemberOfPool("bob-id", "team-a")).toBe(false);
-    expect(await isTeamMemberOfPool("alice-id", "missing")).toBe(false);
+  it("adopts the node a concurrent attach created", async () => {
+    await seedSdkApplication();
+    const declarations = await Promise.all([
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+    ]);
+    const [first, second] = declarations;
+    expect(first!.resourceId).toBe(second!.resourceId);
+    expect(declarations.map((d) => d.created).sort()).toEqual([false, true]);
+    expect(await db.select().from(resources)).toHaveLength(1);
   });
-});
 
-describe("GPU pool authorization", () => {
-  it("allows a member and denies a non-member", async () => {
+  it("refuses a URI already held outside the catalogue", async () => {
     const appId = await seedSdkApplication();
-    await declareGpuPools(["team-a"]);
+    const foreign = await createResource({
+      applicationId: appId,
+      scheme: "gpu",
+      locator: "u-alice/rig-1a2b",
+      displayName: "rig-1a2b",
+      ownerType: "user",
+      ownerId: "alice-id",
+    });
+    await markResourceValidated(foreign.id);
+    await expect(
+      declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" }),
+    ).rejects.toMatchObject({ code: "RES_001" });
+  });
+
+  it("binds the locator to the owner's username", async () => {
+    const appId = await seedSdkApplication();
+    await expect(
+      createResource({
+        applicationId: appId,
+        scheme: "gpu",
+        locator: "u-bob/rig-1a2b",
+        displayName: "rig-1a2b",
+        ownerType: "user",
+        ownerId: "alice-id",
+      }),
+    ).rejects.toMatchObject({ code: "RES_005" });
+    await expect(
+      createResource({
+        applicationId: appId,
+        scheme: "gpu",
+        locator: "u-alice/rig-1a2b",
+        displayName: "rig-1a2b",
+        ownerType: "application",
+        ownerId: appId,
+      }),
+    ).rejects.toMatchObject({ code: "RES_005" });
+    expect(await db.select().from(resources)).toEqual([]);
+  });
+});
+
+describe("GPU node authorization", () => {
+  it("allows the owner and denies others before any grant exists", async () => {
+    const appId = await seedSdkApplication();
+    await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     const caller = { id: appId, slug: "raiversed" };
-    const resourceUri = "gpu://team-a";
+    const resourceUri = "gpu://u-alice/rig-1a2b";
 
     const allowed = await authorize({
       subjectId: "alice-id",
@@ -216,13 +283,37 @@ describe("GPU pool authorization", () => {
     expect(denied).toEqual({ decision: "deny", reason: "no_grant" });
   });
 
+  it("allows an organization the owner shared the node with", async () => {
+    const appId = await seedSdkApplication();
+    await seedOrg("org-acme-id", "acme", ["alice-id", "bob-id"]);
+    const { resourceId } = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    await createResourceGrant({
+      resourceId,
+      subjectType: "organization",
+      subjectId: "org-acme-id",
+      actorUserId: "alice-id",
+      permission: "read",
+    });
+    const decision = await authorize({
+      subjectId: "bob-id",
+      caller: { id: appId, slug: "raiversed" },
+      resourceUri: "gpu://u-alice/rig-1a2b",
+      audience: RELAY,
+      permission: "read",
+    });
+    expect(decision.decision).toBe("allow");
+  });
+
   it("denies an audience the SDK application is not allowed to reach", async () => {
     const appId = await seedSdkApplication();
-    await declareGpuPools(["team-a"]);
+    await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     const decision = await authorize({
       subjectId: "alice-id",
       caller: { id: appId, slug: "raiversed" },
-      resourceUri: "gpu://team-a",
+      resourceUri: "gpu://u-alice/rig-1a2b",
       audience: "https://unknown.example",
       permission: "read",
     });
@@ -253,9 +344,9 @@ describe("GPU usage attribution", () => {
     };
   }
 
-  it("stores the provider of a pooled usage event and replays it idempotently", async () => {
+  it("stores the provider of a GPU usage event and replays it idempotently", async () => {
     await seedSdkApplication();
-    await declareGpuPools(["team-a"]);
+    await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     const requestId = "a".repeat(64);
     const input = await usageInput(requestId, "alice-id");
     const first = await recordUsageEvent(input);
@@ -265,15 +356,15 @@ describe("GPU usage attribution", () => {
     expect(replay.replayed).toBe(true);
   });
 
-  it("refuses a provider who does not belong to the pool team", async () => {
+  it("refuses a provider who is not the resource owner", async () => {
     await seedSdkApplication();
-    await declareGpuPools(["team-a"]);
+    await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     await expect(
       recordUsageEvent(await usageInput("c".repeat(64), "bob-id")),
-    ).rejects.toThrow(/member of this team/);
+    ).rejects.toMatchObject({ code: "RES_024" });
   });
 
-  it("rejects a provider attribution on a non-pooled resource", async () => {
+  it("rejects a provider attribution on a non-GPU resource", async () => {
     const [catalogue] = await db
       .select({ id: applications.id })
       .from(applications)
@@ -307,14 +398,5 @@ describe("GPU usage attribution", () => {
         providerSub: "alice-id",
       }),
     ).rejects.toThrow(/Provider attribution/);
-  });
-});
-
-describe("GPU attach failures", () => {
-  it("refuses an unknown team and a non-member owner", async () => {
-    await seedSdkApplication();
-    expect(await findGpuTeam("missing")).toBeNull();
-    expect(await isTeamMemberOfPool("alice-id", "team-b")).toBe(false);
-    expect(await isTeamMemberOfPool("bob-id", "team-a")).toBe(false);
   });
 });

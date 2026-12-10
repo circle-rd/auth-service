@@ -14,6 +14,24 @@ All notable changes to auth-service are documented in this file. The format foll
   `applications.slug = client_id`, so every token request from the linked client
   was rejected and no SDK device sign-in could complete. Broken links fail closed.
 
+### Added
+
+- **GPU resources (`gpu://u-<user>/<name>`).** GPU nodes are now user-owned
+  resources declared by the relay at enrolment (`POST
+  /api/internal/gateway/gpu/attach` with `{ ownerSub, resourceName }`, idempotent,
+  answering `{ resourceId, resourceUri, resourceName, created }`), replacing team
+  pools. Nodes are declared in the `catalogue` application, auto-shared with
+  opted-in applications, and shared like any other resource (user, organization,
+  plan grants). The `gpu` locator is now `u-<username>/<node-name>` and is bound
+  to the username of the account that owns the resource. `POST
+  /api/internal/gateway/accessible-resources` (scope `resources:read`) lists the
+  resources a forwarded user token may reach, scheme/pool-filterable, for
+  relay-side `gpu://auto` resolution. `providerSub` attribution now requires the
+  provider to be the resource owner and is refused with the new `RES_024`
+  (`RES_022` is retired). Breaking: `gpu://<team-slug>` is invalid,
+  `gpu/pools/sync` is removed, and GPU per-second metering is owned by raiversed
+  (no auth-service GPU ledger).
+
 ## [0.4.0] - 2026-12-07
 
 ### Fixed

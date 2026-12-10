@@ -70,9 +70,20 @@ describe("resource URI", () => {
     expect(() => buildResourceUri("gine", "project id")).toThrow();
   });
 
-  it("accepts a lowercase team slug as the GPU pool locator", () => {
-    expect(buildResourceUri("gpu", "team-a")).toBe("gpu://team-a");
-    for (const locator of ["Team-A", "-team", "team_a", "team/a", ""]) {
+  it("accepts a user-namespaced locator as the GPU node locator", () => {
+    expect(buildResourceUri("gpu", "u-alice/rig-1a2b")).toBe(
+      "gpu://u-alice/rig-1a2b",
+    );
+    for (const locator of [
+      "Team-A",
+      "team-a",
+      "u-/rig",
+      "u-alice/",
+      "u-alice/Rig",
+      "u-alice/rig_1",
+      "u-alice/rig/extra",
+      "",
+    ]) {
       expect(() => assertLocator("gpu", locator)).toThrow();
     }
   });

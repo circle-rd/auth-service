@@ -3,9 +3,8 @@ import { makeAuthServer, type AuthServerHandle } from "./helpers/server.js";
 import { bootstrap } from "../bootstrap.js";
 import { ensureCatalogueApplication } from "../services/resources/catalogue-app.js";
 import { syncBuiltinSchemes } from "../services/resources/scheme-service.js";
-import { config } from "../config.js";
 import { cleanDb } from "./helpers/db.js";
-import { signInAs, type Actor } from "./helpers/relay.js";
+import { createMachineClient, signInAs, type Actor } from "./helpers/relay.js";
 
 vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
@@ -48,36 +47,12 @@ beforeAll(async () => {
   await syncBuiltinSchemes();
   await ensureCatalogueApplication();
 
-  const created = await api("POST", "/api/admin/applications", {
-    cookie: superadmin.cookie,
-    body: {
-      name: "GPU relay",
-      slug: "gpu-relay-attach",
-      allowedResources: [config.betterAuth.url],
-    },
-  });
-  expect(created.statusCode).toBe(201);
-  const application = created.json().application as { id: string };
-  const granted = await api(
-    "PUT",
-    `/api/admin/applications/${application.id}/machine-scopes`,
-    { cookie: superadmin.cookie, body: { scopes: ["gateway:gpu:attach"] } },
+  machineToken = await createMachineClient(
+    handle,
+    superadmin,
+    "gpu-relay-attach",
+    ["gateway:gpu:attach"],
   );
-  expect(granted.statusCode).toBe(200);
-  const clientSecret = created.json().clientSecret as string;
-  const token = await handle.app.inject({
-    method: "POST",
-    url: "/api/auth/oauth2/token",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization:
-        "Basic " +
-        Buffer.from(`gpu-relay-attach:${clientSecret}`).toString("base64"),
-    },
-    payload: "grant_type=client_credentials&scope=gateway:gpu:attach",
-  });
-  expect(token.statusCode).toBe(200);
-  machineToken = token.json().access_token as string;
 });
 
 afterAll(async () => {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { RoutingCandidateInput } from "./plan.js";
 
-export const ROUTING_PLAN_POLICY_VERSION = 1;
+export const ROUTING_PLAN_POLICY_VERSION = 2;
 
 export interface RoutingPlanIdentity {
   subjectId: string;

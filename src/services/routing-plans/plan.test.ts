@@ -67,17 +67,101 @@ describe("buildRoutingPlan", () => {
     ]);
   });
 
-  it("excludes unknown quality from frontier and efficient", () => {
+  it("keeps unknown quality as a fallback behind known quality", () => {
     const plan = buildRoutingPlan([
       chat("u-a/unknown", { qualityTier: null }),
       chat("u-a/known", { qualityTier: 2 }),
     ]);
     expect(plan.policies.frontier.chat.candidates.map((c) => c.model)).toEqual([
       "u-a/known",
+      "u-a/unknown",
     ]);
     expect(plan.policies.efficient.chat.candidates.map((c) => c.model)).toEqual(
-      ["u-a/known"],
+      ["u-a/known", "u-a/unknown"],
     );
+  });
+
+  it("routes both paid policies to a lone free model of unknown quality", () => {
+    const plan = buildRoutingPlan([
+      chat("u-a/free-unknown", {
+        pricing: FREE,
+        qualityTier: null,
+        speedTier: "fast",
+      }),
+    ]);
+    expect(plan.policies.efficient.chat.target).toBe("u-a/free-unknown");
+    expect(plan.policies.frontier.chat.target).toBe("u-a/free-unknown");
+  });
+
+  it("shortcuts both paid policies to a free fast model of top quality", () => {
+    const plan = buildRoutingPlan([
+      chat("u-a/paid-top", {
+        pricing: paid(5),
+        qualityTier: 3,
+        speedTier: "fast",
+      }),
+      chat("u-a/free-top", {
+        pricing: FREE,
+        qualityTier: 3,
+        speedTier: "fast",
+      }),
+      chat("u-a/paid-mid", {
+        pricing: paid(1),
+        qualityTier: 2,
+        speedTier: "fast",
+      }),
+    ]);
+    expect(plan.policies.efficient.chat.target).toBe("u-a/free-top");
+    expect(plan.policies.frontier.chat.target).toBe("u-a/free-top");
+  });
+
+  it("prefers paid models over a free model that is not fast", () => {
+    const plan = buildRoutingPlan([
+      chat("u-a/free-top-slow", {
+        pricing: FREE,
+        qualityTier: 3,
+        speedTier: "slow",
+      }),
+      chat("u-a/paid-mid", {
+        pricing: paid(1),
+        qualityTier: 2,
+        speedTier: "medium",
+      }),
+    ]);
+    expect(plan.policies.efficient.chat.target).toBe("u-a/paid-mid");
+    expect(plan.policies.frontier.chat.target).toBe("u-a/paid-mid");
+    expect(plan.policies.frontier.chat.candidates.map((c) => c.model)).toEqual([
+      "u-a/paid-mid",
+      "u-a/free-top-slow",
+    ]);
+  });
+
+  it("uses a slow free model when it is the only one", () => {
+    const plan = buildRoutingPlan([
+      chat("u-a/free-slow", {
+        pricing: FREE,
+        qualityTier: 3,
+        speedTier: "slow",
+      }),
+    ]);
+    expect(plan.policies.efficient.chat.target).toBe("u-a/free-slow");
+    expect(plan.policies.frontier.chat.target).toBe("u-a/free-slow");
+  });
+
+  it("gives a free fast model of lower quality no shortcut for frontier", () => {
+    const plan = buildRoutingPlan([
+      chat("u-a/free-fast-q2", {
+        pricing: FREE,
+        qualityTier: 2,
+        speedTier: "fast",
+      }),
+      chat("u-a/paid-q3", {
+        pricing: paid(5),
+        qualityTier: 3,
+        speedTier: "medium",
+      }),
+    ]);
+    expect(plan.policies.frontier.chat.target).toBe("u-a/paid-q3");
   });
 
   it("picks the highest quality for frontier, then speed, then cost", () => {

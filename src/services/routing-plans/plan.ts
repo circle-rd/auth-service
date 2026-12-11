@@ -56,6 +56,8 @@ const SPEED_SCORE: Readonly<Record<SpeedTier, number>> = {
 };
 
 const EFFICIENT_MIN_QUALITY: QualityTier = 2;
+const FRONTIER_MIN_QUALITY: QualityTier = 1;
+const SHORTCUT_QUALITY: QualityTier = 3;
 
 export function modalityOfMode(mode: string | null): RoutingModality | null {
   if (mode === null) return null;
@@ -80,7 +82,7 @@ function normalised(value: number, min: number, max: number): number {
 
 function selectFree(pool: readonly PlanCandidate[]): PlanCandidate[] {
   return pool
-    .filter((candidate) => candidate.blendedPerToken === 0)
+    .filter(isFree)
     .sort(
       (a, b) =>
         Number(b.quality !== null) - Number(a.quality !== null) ||
@@ -90,37 +92,80 @@ function selectFree(pool: readonly PlanCandidate[]): PlanCandidate[] {
     );
 }
 
+function isFree(candidate: PlanCandidate): boolean {
+  return candidate.blendedPerToken === 0;
+}
+
+/**
+ * A free model of top quality and fast speed is at least as good as every paid
+ * model and costs nothing: it is the answer of both paid policies.
+ */
+function isShortcut(candidate: PlanCandidate): boolean {
+  return (
+    isFree(candidate) &&
+    candidate.quality === SHORTCUT_QUALITY &&
+    candidate.speed === "fast"
+  );
+}
+
+/**
+ * Rank of a candidate for the paid policies, lowest first; null excludes it.
+ * A free model slower than fast yields to paid models of known quality, and a
+ * model of unknown quality is only a fallback behind every known one.
+ */
+function paidPolicyRank(
+  candidate: PlanCandidate,
+  minQuality: QualityTier,
+): number | null {
+  if (isShortcut(candidate)) return 0;
+  const slowFree = isFree(candidate) && candidate.speed !== "fast";
+  if (candidate.quality === null) return slowFree ? 4 : 3;
+  if (candidate.quality < minQuality) return null;
+  return slowFree ? 2 : 1;
+}
+
 function selectEfficient(
   pool: readonly PlanCandidate[],
   minCost: number,
   maxCost: number,
 ): PlanCandidate[] {
   return pool
-    .filter(
-      (candidate) =>
-        candidate.quality !== null &&
-        candidate.quality >= EFFICIENT_MIN_QUALITY,
+    .flatMap((candidate) => {
+      const rank = paidPolicyRank(candidate, EFFICIENT_MIN_QUALITY);
+      if (rank === null) return [];
+      const scored: PlanCandidate = {
+        ...candidate,
+        score:
+          0.5 * qualityScore(candidate.quality) +
+          0.3 * (1 - normalised(candidate.blendedPerToken, minCost, maxCost)) +
+          0.2 * SPEED_SCORE[candidate.speed],
+      };
+      return [{ candidate: scored, rank }];
+    })
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (b.candidate.score ?? 0) - (a.candidate.score ?? 0) ||
+        byName(a.candidate, b.candidate),
     )
-    .map((candidate) => ({
-      ...candidate,
-      score:
-        0.5 * qualityScore(candidate.quality) +
-        0.3 * (1 - normalised(candidate.blendedPerToken, minCost, maxCost)) +
-        0.2 * SPEED_SCORE[candidate.speed],
-    }))
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || byName(a, b));
+    .map(({ candidate }) => candidate);
 }
 
 function selectFrontier(pool: readonly PlanCandidate[]): PlanCandidate[] {
   return pool
-    .filter((candidate) => candidate.quality !== null)
+    .flatMap((candidate) => {
+      const rank = paidPolicyRank(candidate, FRONTIER_MIN_QUALITY);
+      return rank === null ? [] : [{ candidate, rank }];
+    })
     .sort(
       (a, b) =>
-        qualityScore(b.quality) - qualityScore(a.quality) ||
-        SPEED_SCORE[b.speed] - SPEED_SCORE[a.speed] ||
-        a.blendedPerToken - b.blendedPerToken ||
-        byName(a, b),
-    );
+        a.rank - b.rank ||
+        qualityScore(b.candidate.quality) - qualityScore(a.candidate.quality) ||
+        SPEED_SCORE[b.candidate.speed] - SPEED_SCORE[a.candidate.speed] ||
+        a.candidate.blendedPerToken - b.candidate.blendedPerToken ||
+        byName(a.candidate, b.candidate),
+    )
+    .map(({ candidate }) => candidate);
 }
 
 function selectionOf(candidates: PlanCandidate[]): PolicySelection {

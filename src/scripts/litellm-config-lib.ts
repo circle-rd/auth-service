@@ -193,6 +193,17 @@ export async function exportGatewayConfig(
   };
 }
 
+/** The create/update plan an import would apply, without writing anything. */
+export async function planGatewayImport(
+  client: GatewayClient,
+  config: GatewayConfig,
+): Promise<ModelImportAction[]> {
+  const deployed = modelInfoSchema.parse(
+    await call(client, "GET", "/model/info"),
+  );
+  return planModelImport(deployed.data, config.models);
+}
+
 export interface ImportReport {
   modelsCreated: string[];
   modelsUpdated: string[];

@@ -35,7 +35,10 @@ export async function ensureGpuSdkClient(): Promise<void> {
   const clientId = config.gpu.sdkClientId;
 
   const [app] = await db
-    .select({ id: applications.id })
+    .select({
+      id: applications.id,
+      allowedResources: applications.allowedResources,
+    })
     .from(applications)
     .where(eq(applications.slug, config.gpu.applicationSlug))
     .limit(1);
@@ -43,6 +46,12 @@ export async function ensureGpuSdkClient(): Promise<void> {
     throw new Error(
       `[bootstrap] GPU_APPLICATION_SLUG "${config.gpu.applicationSlug}" is not a registered application`,
     );
+  }
+  if (!app.allowedResources.includes(relayUrl)) {
+    await db
+      .update(applications)
+      .set({ allowedResources: [...app.allowedResources, relayUrl] })
+      .where(eq(applications.id, app.id));
   }
 
   const [existingClient] = await db

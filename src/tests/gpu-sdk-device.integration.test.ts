@@ -129,6 +129,15 @@ describe("raiversed SDK device flow", () => {
     expect(claims.azp).toBe(SDK_CLIENT_ID);
   });
 
+  it("allows the SDK application to request the relay audience", async () => {
+    const [app] = await db
+      .select({ allowedResources: applications.allowedResources })
+      .from(applications)
+      .where(eq(applications.slug, "raiversed"))
+      .limit(1);
+    expect(app?.allowedResources).toContain(RELAY_URL);
+  });
+
   it("refuses issuance when the client link points at a missing application", async () => {
     await db
       .update(oauthClient)

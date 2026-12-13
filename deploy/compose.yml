@@ -412,7 +412,8 @@ services:
   # Terminates reverse-agent tunnels and announces the models they publish to
   # auth-service. The relay profile must be enabled together with llm:
   # COMPOSE_PROFILES=llm,relay. It reads the relay's LiteLLM management key and
-  # the reverse-relay client secret from the llm volumes.
+  # the reverse-relay client secret from the llm volumes. The tunnel listener is
+  # public; the API listener stays private except /gpu/v1, which the GPU SDK calls.
   reverse-relay:
     image: ${RELAY_IMAGE:-ghcr.io/circle-rd/ai-reverse-relay:nightly}
     profiles: ["relay"]
@@ -459,7 +460,16 @@ services:
       - traefik.http.routers.${INSTANCE_NAME:-circle}-relay.entrypoints=websecure
       - traefik.http.routers.${INSTANCE_NAME:-circle}-relay.tls.certresolver=letsencrypt
       - traefik.http.routers.${INSTANCE_NAME:-circle}-relay.middlewares=secure-headers
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay.service=relay
       - traefik.http.services.relay.loadbalancer.server.port=8080
+      # Public GPU API for the SDK; the rest of the API listener stays private.
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.rule=Host(`${RELAY_HOST:-relay.example.com}`) && PathPrefix(`/gpu/v1`)
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.entrypoints=websecure
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.tls.certresolver=letsencrypt
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.middlewares=secure-headers
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.priority=200
+      - traefik.http.routers.${INSTANCE_NAME:-circle}-relay-gpu.service=relay-gpu
+      - traefik.http.services.relay-gpu.loadbalancer.server.port=8081
 
 networks:
   circle-net:

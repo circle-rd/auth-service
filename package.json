@@ -34,6 +34,7 @@
         "llm:provision": "tsx src/scripts/litellm-provision.ts",
         "llm:export": "tsx src/scripts/litellm-export.ts",
         "llm:import": "tsx src/scripts/litellm-import.ts",
+        "llm:catalogue": "tsx src/scripts/llm-catalogue-sync.ts",
         "billing:reconcile": "tsx src/scripts/billing-reconcile.ts",
         "migrate:okta": "tsx src/scripts/migrate.ts okta",
         "migrate:auth0": "tsx src/scripts/migrate.ts auth0",

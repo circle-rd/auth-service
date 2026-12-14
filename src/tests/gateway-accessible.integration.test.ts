@@ -11,6 +11,11 @@ import {
   userRelayToken,
   type Actor,
 } from "./helpers/relay.js";
+import { eq } from "drizzle-orm";
+import { db } from "../db/index.js";
+import { applications } from "../db/schema.js";
+import { resources } from "../db/resource-schema.js";
+import { gatewayObjects, resourceGatewayLinks } from "../db/gateway-schema.js";
 
 vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
@@ -156,6 +161,86 @@ describe("gateway accessible-resources", () => {
       payload: JSON.stringify({ token, scheme: "gpu" }),
     });
     expect(response.statusCode).toBe(403);
+  });
+
+  it("carries the mirrored gateway facts for a resource linked to a gateway model", async () => {
+    const [app] = await db
+      .select({ id: applications.id })
+      .from(applications)
+      .where(eq(applications.slug, "catalogue"));
+    const [resource] = await db
+      .insert(resources)
+      .values({
+        applicationId: app!.id,
+        scheme: "llm",
+        locator: "catalogue/openai/gpt-5.6-sol",
+        uri: "llm://catalogue/openai/gpt-5.6-sol",
+        displayName: "GPT 5.6 Sol",
+        ownerType: "user",
+        ownerId: owner.id,
+        status: "validated",
+      })
+      .returning({ id: resources.id });
+    const [object] = await db
+      .insert(gatewayObjects)
+      .values({
+        kind: "model",
+        litellmId: "openai/gpt-5.6-sol",
+        objectName: "openai/gpt-5.6-sol",
+        displayName: "GPT 5.6 Sol",
+        metadata: {
+          pricing: {
+            free: false,
+            inputPerToken: 0.00000125,
+            outputPerToken: 0.00001,
+            source: "litellm",
+            stale: false,
+          },
+          supports: {
+            functionCalling: true,
+            vision: true,
+            videoInput: false,
+            audioInput: false,
+            audioOutput: false,
+          },
+          mode: "chat",
+          tags: ["music", "unknown-future-tag"],
+          contextLength: 272000,
+        },
+      })
+      .returning({ id: gatewayObjects.id });
+    await db
+      .insert(resourceGatewayLinks)
+      .values({ resourceId: resource!.id, gatewayObjectId: object!.id });
+
+    const expectedFacts = {
+      pricing: { free: false, inputPerToken: 0.00000125, outputPerToken: 0.00001 },
+      supports: {
+        functionCalling: true,
+        vision: true,
+        videoInput: false,
+        audioInput: false,
+        audioOutput: false,
+      },
+      mode: "chat",
+      tags: ["music", "unknown-future-tag"],
+      contextLength: 272000,
+    };
+
+    const viaUser = await handle.app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?scheme=llm",
+      headers: { cookie: owner.cookie },
+    });
+    expect(viaUser.statusCode).toBe(200);
+    const userBody = viaUser.json() as {
+      resources: Array<Record<string, unknown> & { resourceUri: string }>;
+    };
+    expect(
+      userBody.resources.find((r) => r.resourceUri === "llm://catalogue/openai/gpt-5.6-sol")
+        ?.gateway,
+    ).toEqual(expectedFacts);
+
   });
 
   it("rejects a forwarded token that is not a first-party access token", async () => {

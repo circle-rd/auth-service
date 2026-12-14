@@ -5,6 +5,7 @@ import {
   requireMachineScope,
 } from "../services/machine-auth.js";
 import { listAccessibleResources } from "../services/resources/access.js";
+import { listingWithGatewayFacts } from "../services/gateway-facts.js";
 import {
   authorize,
   type AccessDecision,
@@ -283,7 +284,7 @@ export async function gatewayResourceRoutes(
         scheme: query.scheme,
         caller: { id: caller.applicationId, slug: caller.clientId },
       });
-      await reply.send({ resources });
+      await reply.send({ resources: await listingWithGatewayFacts(resources) });
     },
   );
 

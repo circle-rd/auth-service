@@ -5,6 +5,7 @@ import { requireMachineScope } from "../services/machine-auth.js";
 import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
 import { loadSharingApplicationForClient } from "../services/resources/application-scope.js";
 import { listAccessibleResources } from "../services/resources/access.js";
+import { listingWithGatewayFacts } from "../services/gateway-facts.js";
 import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 import { RESOURCE_SCHEME_RE } from "../services/resources/uri.js";
 
@@ -52,7 +53,7 @@ export async function gatewayAccessibleRoutes(
         ...(body.scheme !== undefined ? { scheme: body.scheme } : {}),
         ...(body.pool !== undefined ? { pool: body.pool } : {}),
       });
-      await reply.send({ resources });
+      await reply.send({ resources: await listingWithGatewayFacts(resources) });
     },
   );
 }

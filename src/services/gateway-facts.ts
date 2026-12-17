@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "../db/index.js";
 import { gatewayObjects, resourceGatewayLinks } from "../db/gateway-schema.js";
 import { logger } from "../logger.js";
-import { storedPricingOf } from "./routing-plans/pricing.js";
+import { storedPricingOf } from "./model-pricing.js";
 
 const MAX_RESOURCES = 500;
 
@@ -76,6 +76,48 @@ export async function listingWithGatewayFacts<T extends { resourceId: string }>(
 }
 
 /**
+ * Derive the facts a consumer sees from one mirrored metadata row. Returns null
+ * when the metadata itself does not parse; a malformed pricing block is dropped
+ * but the rest of the facts stay usable.
+ */
+export function gatewayFactsFromMetadata(
+  metadata: unknown,
+  context: Record<string, unknown> = {},
+): ResourceGatewayFacts | null {
+  const parsed = factsSchema.safeParse(metadata);
+  if (!parsed.success) {
+    logger.warn(
+      { ...context, issues: parsed.error.issues.length },
+      "[res] gateway metadata for a linked model did not parse; omitted",
+    );
+    return null;
+  }
+  let pricing: ResourceGatewayFacts["pricing"] = null;
+  try {
+    const parsedPricing = storedPricingOf(parsed.data);
+    if (parsedPricing !== null) {
+      pricing = {
+        free: parsedPricing.free,
+        inputPerToken: parsedPricing.inputPerToken,
+        outputPerToken: parsedPricing.outputPerToken,
+      };
+    }
+  } catch (error) {
+    logger.warn(
+      { ...context, err: String(error) },
+      "[res] gateway pricing for a linked model did not parse; omitted",
+    );
+  }
+  return {
+    pricing,
+    supports: parsed.data.supports ?? null,
+    mode: parsed.data.mode ?? null,
+    tags: parsed.data.tags ?? [],
+    contextLength: parsed.data.contextLength ?? null,
+  };
+}
+
+/**
  * The mirrored gateway metadata for the given resources, for the accessible
  * resources listings. Missing links or malformed metadata are dropped, never
  * surfaced as errors: the listing must stay usable when the gateway mirror is
@@ -106,37 +148,11 @@ export async function listGatewayFactsForResources(
       ),
     );
   for (const row of rows) {
-    const parsed = factsSchema.safeParse(row.metadata);
-    if (!parsed.success) {
-      logger.warn(
-        { resourceId: row.resourceId, issues: parsed.error.issues.length },
-        "[res] gateway metadata for a linked resource did not parse; omitted",
-      );
-      continue;
-    }
-    let pricing: ResourceGatewayFacts["pricing"] = null;
-    try {
-      const parsedPricing = storedPricingOf(row.metadata);
-      if (parsedPricing !== null) {
-        pricing = {
-          free: parsedPricing.free,
-          inputPerToken: parsedPricing.inputPerToken,
-          outputPerToken: parsedPricing.outputPerToken,
-        };
-      }
-    } catch (error) {
-      logger.warn(
-        { resourceId: row.resourceId, err: String(error) },
-        "[res] gateway pricing for a linked resource did not parse; omitted",
-      );
-    }
-    facts.set(row.resourceId, {
-      pricing,
-      supports: parsed.data.supports ?? null,
-      mode: parsed.data.mode ?? null,
-      tags: parsed.data.tags ?? [],
-      contextLength: parsed.data.contextLength ?? null,
+    const entry = gatewayFactsFromMetadata(row.metadata, {
+      resourceId: row.resourceId,
     });
+    if (entry === null) continue;
+    facts.set(row.resourceId, entry);
   }
   return facts;
 }

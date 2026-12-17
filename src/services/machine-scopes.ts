@@ -17,7 +17,6 @@ export const MACHINE_SCOPES = [
   "resources:validate",
   "gateway:entitlements:read",
   "gateway:inventory:sync",
-  "gateway:model-facts:write",
   "gateway:gpu:authorize",
   "gateway:gpu:attach",
   "resources:read",

@@ -18,34 +18,17 @@ from typing import Any, Callable, Mapping
 
 import httpx
 
+from env import env_float, required_env
+
 USAGE_METADATA_KEY = "resourceUsage"
 ENTITLEMENTS_METADATA_KEY = "gatewayEntitlements"
 
-
-def _required_env(name: str) -> str:
-    value = os.environ.get(name, "")
-    if not value:
-        raise RuntimeError(f"{name} must be set (provisioned by `pnpm llm:setup`)")
-    return value
-
-
-def _env_float(name: str, default: float) -> float:
-    value = os.environ.get(name)
-    if value is None or not value.strip():
-        return default
-    try:
-        parsed = float(value)
-    except ValueError:
-        raise RuntimeError(f"{name} must be a number") from None
-    return parsed
-
-
-AUTH_URL = _required_env("GATEWAY_ENTITLEMENTS_URL").rstrip("/")
-CLIENT_ID = _required_env("WALLET_CLIENT_ID")
-CLIENT_SECRET = _required_env("WALLET_CLIENT_SECRET")
+AUTH_URL = required_env("GATEWAY_ENTITLEMENTS_URL").rstrip("/")
+CLIENT_ID = required_env("WALLET_CLIENT_ID")
+CLIENT_SECRET = required_env("WALLET_CLIENT_SECRET")
 SCOPE = os.environ.get("GATEWAY_ENTITLEMENTS_SCOPE", "gateway:entitlements:read")
-TTL_S = _env_float("GATEWAY_ENTITLEMENTS_TTL_S", 30.0)
-HTTP_TIMEOUT_S = _env_float("GATEWAY_ENTITLEMENTS_HTTP_TIMEOUT_S", 5.0)
+TTL_S = env_float("GATEWAY_ENTITLEMENTS_TTL_S", 30.0)
+HTTP_TIMEOUT_S = env_float("GATEWAY_ENTITLEMENTS_HTTP_TIMEOUT_S", 5.0)
 
 if TTL_S <= 0 or TTL_S > 30:
     raise RuntimeError(
@@ -77,9 +60,7 @@ class EntitlementResource:
     owner_type: str
 
 
-ROUTING_META_NAMES = frozenset(
-    {"raiversed/free", "raiversed/efficient", "raiversed/frontier"}
-)
+
 
 
 @dataclass(frozen=True)
@@ -89,7 +70,8 @@ class Entitlements:
     mcp_servers: tuple[str, ...]
     mcp_tool_permissions: dict[str, tuple[str, ...]]
     resources: tuple[EntitlementResource, ...]
-    routing: dict[str, str] = field(default_factory=dict)
+    # Mirrored gateway facts per entitled model, passed to the routing resolver.
+    gateway_facts: dict[str, dict[str, object]] = field(default_factory=dict)
     # The signed decision that usage events must present, the person and the
     # application auth-service derived from the token, and when it stops holding.
     decision_id: str = ""
@@ -137,20 +119,20 @@ def _parse(body: Any) -> Entitlements:
         if not isinstance(server, str) or not server:
             raise EntitlementsUnavailable("invalid mcpToolPermissions")
         tools[server] = _strings(names, "mcpToolPermissions")
-    routing_raw = body.get("routing", {})
-    if routing_raw is None:
-        routing_raw = {}
-    if not isinstance(routing_raw, Mapping):
-        raise EntitlementsUnavailable("invalid routing")
-    routing: dict[str, str] = {}
-    for name, target in routing_raw.items():
-        if name not in ROUTING_META_NAMES:
-            raise EntitlementsUnavailable("invalid routing")
-        if target is None:
+    gateway_raw = body.get("gatewayFacts", {})
+    if gateway_raw is None:
+        gateway_raw = {}
+    if not isinstance(gateway_raw, Mapping):
+        raise EntitlementsUnavailable("invalid gatewayFacts")
+    gateway_facts: dict[str, dict[str, object]] = {}
+    for name, facts in gateway_raw.items():
+        if not isinstance(name, str) or not name:
+            raise EntitlementsUnavailable("invalid gatewayFacts")
+        if facts is None:
             continue
-        if not isinstance(target, str) or not target:
-            raise EntitlementsUnavailable("invalid routing")
-        routing[name] = target
+        if not isinstance(facts, Mapping):
+            raise EntitlementsUnavailable("invalid gatewayFacts")
+        gateway_facts[name] = dict(facts)
     resources_raw = body.get("resources", [])
     if not isinstance(resources_raw, list):
         raise EntitlementsUnavailable("invalid resources")
@@ -209,7 +191,7 @@ def _parse(body: Any) -> Entitlements:
         mcp_servers=mcp_servers,
         mcp_tool_permissions=tools,
         resources=tuple(resources),
-        routing=routing,
+        gateway_facts=gateway_facts,
         decision_id=decision_id,
         subject_id=subject_id,
         client_id=client_id,

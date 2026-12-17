@@ -30,11 +30,14 @@ from litellm.proxy._types import (
     SpecialModelNames,
     UserAPIKeyAuth,
 )
+
 from litellm.proxy.auth.route_checks import RouteChecks
 from litellm.proxy._experimental.mcp_server.auth.user_api_key_auth_mcp import (
     SpecialMCPServerNames,
 )
 
+import autoroute
+from env import required_env
 from entitlements import (
     ENTITLEMENTS_METADATA_KEY,
     USAGE_METADATA_KEY,
@@ -50,23 +53,16 @@ from entitlements import (
 litellm.enable_post_custom_auth_checks = True
 
 
-def _required_env(name: str) -> str:
-    value = os.environ.get(name, "")
-    if not value:
-        raise RuntimeError(f"{name} must be set (provisioned by `pnpm llm:setup`)")
-    return value
-
-
-JWKS_URL = _required_env("JWT_PUBLIC_KEY_URL")
-ISSUER = _required_env("JWT_ISSUER")
+JWKS_URL = required_env("JWT_PUBLIC_KEY_URL")
+ISSUER = required_env("JWT_ISSUER")
 # Comma-separated so a gateway can also accept tokens minted for another
 # auth-service resource, such as the reverse relay, without losing its own
 # audience check.
 AUDIENCES = [
-    value.strip() for value in _required_env("JWT_AUDIENCE").split(",") if value.strip()
+    value.strip() for value in required_env("JWT_AUDIENCE").split(",") if value.strip()
 ]
-MASTER_KEY = _required_env("LITELLM_MASTER_KEY")
-_required_env("LITELLM_SALT_KEY")
+MASTER_KEY = required_env("LITELLM_MASTER_KEY")
+required_env("LITELLM_SALT_KEY")
 ALGORITHMS = ["EdDSA", "ES256", "RS256"]
 REFRESH_COOLDOWN_S = 30
 
@@ -217,7 +213,6 @@ def _identity_from(
         user_id=subject_id,
         user_role=LitellmUserRoles.CUSTOMER,
         models=list(entitlements.models) or [NO_MODEL_SENTINEL],
-        aliases=dict(entitlements.routing),
         object_permission=_permission(entitlements),
         metadata=metadata,
     )
@@ -273,6 +268,9 @@ async def user_api_key_auth(
             ) from None
         except EntitlementsUnavailable:
             raise _unavailable("Could not resolve entitlements; try again") from None
+        # The rewrite must happen here: LiteLLM's allowlist check runs after
+        # custom_auth returns, and it sees the rewritten model.
+        await autoroute.maybe_rewrite(request, entitlements)
         return _identity_from(
             entitlements.subject_id,
             entitlements.client_id,
@@ -328,4 +326,5 @@ async def user_api_key_auth(
         ) from None
     except EntitlementsUnavailable:
         raise _unavailable("Could not resolve entitlements; try again") from None
+    await autoroute.maybe_rewrite(request, entitlements)
     return _identity(claims, entitlements)

@@ -367,6 +367,13 @@ services:
       WALLET_MAX_REQUESTS_PER_MINUTE: ${WALLET_MAX_REQUESTS_PER_MINUTE:-120}
       WALLET_MAX_SPEND_PER_MINUTE_USD: ${WALLET_MAX_SPEND_PER_MINUTE_USD:-5}
       WALLET_MAX_CONCURRENT_CALLS: ${WALLET_MAX_CONCURRENT_CALLS:-8}
+      # Router resolution (litellm/autoroute.py): the raiversed/ meta-models
+      # resolve to a concrete target before LiteLLM's allowlist check. Empty
+      # AUTOROUTE_URL disables the hook and keeps explicit models only.
+      AUTOROUTE_URL: ${AUTOROUTE_URL:-}
+      AUTOROUTE_PREFIXES: ${AUTOROUTE_PREFIXES:-raiversed/}
+      AUTOROUTE_SECRET: ${AUTOROUTE_SECRET:-}
+      AUTOROUTE_TIMEOUT_MS: ${AUTOROUTE_TIMEOUT_MS:-500}
     volumes:
       # Chemin dédié : ne masque rien de ce que l'image LiteLLM place dans /app/litellm.
       - litellm_config:/app/gateway:ro

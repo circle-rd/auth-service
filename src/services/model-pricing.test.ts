@@ -4,7 +4,7 @@ import {
   resolvePricing,
   storedPricingOf,
   type EffectivePricing,
-} from "./pricing.js";
+} from "./model-pricing.js";
 
 const priced: EffectivePricing = {
   free: false,

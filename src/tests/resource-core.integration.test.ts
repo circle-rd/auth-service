@@ -837,6 +837,19 @@ describe("generic resource core", () => {
         objectName: "gpt-x",
         parentName: "",
         displayName: "gpt-x",
+        metadata: {
+          pricing: {
+            free: false,
+            inputPerToken: 0.000002,
+            outputPerToken: 0.000006,
+            source: "litellm",
+            stale: false,
+          },
+          mode: "chat",
+          supports: { functionCalling: true },
+          tags: ["text", "tools"],
+          contextLength: 128000,
+        },
       },
       {
         kind: "agent",
@@ -889,6 +902,19 @@ describe("generic resource core", () => {
 
     const entitlements = await listGatewayEntitlements(seedData.ownerId, callerA(seedData));
     expect(entitlements.models).toEqual(["gpt-x"]);
+    expect(entitlements.gatewayFacts["gpt-x"]).toEqual({
+      pricing: { free: false, inputPerToken: 0.000002, outputPerToken: 0.000006 },
+      supports: {
+        functionCalling: true,
+        vision: false,
+        videoInput: false,
+        audioInput: false,
+        audioOutput: false,
+      },
+      mode: "chat",
+      tags: ["text", "tools"],
+      contextLength: 128000,
+    });
     // LiteLLM's object_permission.agents expects agent ids, not display names.
     expect(entitlements.agents).toEqual(["agent-1"]);
     expect(entitlements.mcpServers).toEqual(["server-x"]);

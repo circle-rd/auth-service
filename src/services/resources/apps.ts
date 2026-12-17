@@ -42,6 +42,18 @@ export interface MemberApplicationSummary {
   canCreate: boolean;
 }
 
+/** An active application by slug, or null when it does not exist or is disabled. */
+export async function findActiveApplicationBySlug(
+  slug: string,
+): Promise<{ id: string; slug: string } | null> {
+  const [row] = await db
+    .select({ id: applications.id, slug: applications.slug })
+    .from(applications)
+    .where(and(eq(applications.slug, slug), eq(applications.isActive, true)))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function listMemberApplications(
   userId: string,
 ): Promise<MemberApplicationSummary[]> {

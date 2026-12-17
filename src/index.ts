@@ -19,6 +19,7 @@ import { buildServer } from "./server.js";
 import { logger } from "./logger.js";
 import { startGatewayInventorySync } from "./services/gateway-inventory-sync.js";
 import { ensureCatalogueApplication } from "./services/resources/catalogue-app.js";
+import { ensureRouterResources } from "./services/resources/router-resources.js";
 import { syncBuiltinSchemes } from "./services/resources/scheme-service.js";
 import { ensureGpuSdkClient } from "./services/gpu-clients.js";
 import { startResourceMonitoringRetention } from "./services/resources/usage.js";
@@ -43,6 +44,7 @@ async function start(): Promise<void> {
   if (config.features.resourceSharing) {
     await syncBuiltinSchemes();
     await ensureCatalogueApplication();
+    await ensureRouterResources();
     if (config.resources.enabledSchemes.includes("gpu")) {
       await ensureGpuSdkClient();
     }

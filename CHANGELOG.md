@@ -6,6 +6,29 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Danger zone profile tab.** The profile page gains a top-level `Danger zone`
+  tab after `Account`: the account deletion card moved there, alongside a new
+  "Clear my information" action that empties every manually entered profile
+  field (contact/address/company details, OIDC claims, avatar) without touching
+  the display name, email, sign-in or application access.
+- **Credit tab sub-tabs.** The profile credit page is split into `Overview`
+  (balance, add credit, the validated payment card under the Buy credit button,
+  and a "Manage on Stripe" button opening the Stripe Billing Portal) and
+  `Consumption` (spend chart, details and the daily table).
+- **Remove saved card.** `DELETE /api/user/billing/payment-method` detaches the
+  card at Stripe and forgets the cached row (idempotent; `BIL_004` when Stripe
+  refuses the detach). The profile page offers a "Remove card" button with a
+  confirmation dialog.
+
+### Changed
+
+- **Plan change picker.** The self-service plan change dialog in the profile
+  `Applications` tab presents the available plans as clickable blocks in a
+  responsive grid (name, description, features, pricing, current-plan badge)
+  instead of a dropdown.
+
 ### Fixed
 
 - OAuth clients linked to an application through `oauthClient.metadata.applicationId`

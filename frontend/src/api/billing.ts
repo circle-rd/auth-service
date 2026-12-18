@@ -19,3 +19,12 @@ export async function getMyUsage(applicationId: string): Promise<BillingUsage> {
   if (USE_MOCK) return MOCK_USAGE;
   return apiFetch<BillingUsage>(`/user/billing/usage?applicationId=${encodeURIComponent(applicationId)}`);
 }
+
+/**
+ * Opens the Stripe Billing Portal: subscriptions, saved payment methods and
+ * invoices of the signed-in user's Stripe Customer.
+ */
+export async function createBillingPortalUrl(): Promise<{ url: string }> {
+  if (USE_MOCK) return { url: '/profile' };
+  return apiFetch<{ url: string }>('/user/billing/portal', { method: 'POST' });
+}

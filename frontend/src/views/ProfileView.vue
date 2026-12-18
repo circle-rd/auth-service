@@ -973,7 +973,7 @@ async function handleChangePlan() {
       <BillingUsagePanel v-else :subscriptions="subscriptions" />
     </div>
     <!-- Self-service plan change (only when Stripe is configured) -->
-    <BaseModal :open="showPlanModal" :title="t('profile.changePlanTitle')" @close="showPlanModal = false">
+    <BaseModal :open="showPlanModal" :title="t('profile.changePlanTitle')" size="xl" @close="showPlanModal = false">
       <div class="space-y-4">
         <p class="text-sm text-surface-400">{{ t('profile.changePlanHint', { app: planTarget?.applicationName ?? '' }) }}</p>
         <PlanPickerGrid

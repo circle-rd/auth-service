@@ -31,6 +31,12 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Fixed
 
+- **Self-service plan prices carry their full shape.** `GET /api/user/subscription`
+  now returns `billingType`, `featureKey`, `unit` and `usageLimit` on each price
+  (as the admin plan endpoint does), so the plan picker no longer labels paid
+  plans as free or drops metered information. The picker blocks gained a
+  responsive, overflow-safe layout (price rows and badges wrap inside the card)
+  and the plan modal is widened to `xl`.
 - OAuth clients linked to an application through `oauthClient.metadata.applicationId`
   (the `raiversed-sdk` device-flow client) now resolve to that application on
   every token-issuance path. Previously the guards looked the application up by

@@ -1,6 +1,6 @@
 /**
  * Integration test — the browser-facing registration gate resolves a client
- * linked to an application (the raiversed SDK client) the same way the API
+ * linked to an application (the gpuApp SDK client) the same way the API
  * guard does, instead of looking the client id up as a slug.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,8 @@ import { syncBuiltinSchemes } from "../services/resources/scheme-service.js";
 vi.hoisted(() => {
   process.env.OAUTH_DEVICE_GRANT_ENABLED = "true";
   process.env.GPU_RELAY_URL = "https://relay.example";
+  process.env.GPU_SDK_CLIENT_ID = "gpu-relay-sdk";
+  process.env.GPU_APPLICATION_SLUG = "gpu-app";
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
   process.env.RESOURCE_SHARING_ENABLED = "true";
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
@@ -47,8 +49,8 @@ describe("Browser registration gate for linked clients", () => {
     await cleanDb();
     await syncBuiltinSchemes();
     await db.insert(applications).values({
-      name: "raiversed",
-      slug: "raiversed",
+      name: "gpu-app",
+      slug: "gpu-app",
       isPublic: true,
       allowRegister: true,
     });
@@ -68,10 +70,10 @@ describe("Browser registration gate for linked clients", () => {
     delete process.env.RATE_LIMIT_AUTH_MAX;
   });
 
-  it("serves the registration page for the linked raiversed-sdk client", async () => {
+  it("serves the registration page for the linked gpu-relay-sdk client", async () => {
     const res = await handle.app.inject({
       method: "GET",
-      url: "/register?client_id=raiversed-sdk",
+      url: "/register?client_id=gpu-relay-sdk",
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain("REGISTER");

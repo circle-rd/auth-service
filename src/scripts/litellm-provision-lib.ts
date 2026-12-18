@@ -39,6 +39,9 @@ const provisionEnvSchema = z.object({
     .min(1)
     .default("/run/litellm-provisioner/relay-key"),
   LITELLM_STATE_FILE: z.string().min(1),
+  // Comma-separated router names to provision as LiteLLM auto-router
+  // deployments. Empty by default: a standard gateway has no router models.
+  GATEWAY_ROUTER_MODELS: z.string().default(""),
 });
 
 export interface ProvisionEnv {
@@ -46,6 +49,7 @@ export interface ProvisionEnv {
   inventoryKeyFile: string;
   relayKeyFile: string;
   stateFile: string;
+  routerModels: readonly string[];
 }
 
 export function loadProvisionEnv(
@@ -61,6 +65,13 @@ export function loadProvisionEnv(
     inventoryKeyFile: parsed.data.LITELLM_INVENTORY_KEY_FILE,
     relayKeyFile: parsed.data.LITELLM_RELAY_KEY_FILE,
     stateFile: parsed.data.LITELLM_STATE_FILE,
+    routerModels: [
+      ...new Set(
+        parsed.data.GATEWAY_ROUTER_MODELS.split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+    ],
   };
 }
 
@@ -392,6 +403,78 @@ export async function provisionRelayKey(
   env: ProvisionEnv,
 ): Promise<ProvisionOutcome> {
   return provisionKey(env, RELAY_SPEC, env.relayKeyFile);
+}
+
+/**
+ * The configured routers exist as LiteLLM auto-router deployments so they show
+ * up in `/v1/models` for entitled keys. The routing hook rewrites the name
+ * before deployment selection, so the deployment is never reached for a
+ * rewritten request. Every complexity tier points at a sentinel in the router's
+ * namespace that resolves to nothing: a call that bypasses the hook fails
+ * closed instead of routing on LiteLLM's default tier models (which would
+ * ignore the caller's entitlements).
+ */
+function unroutedModelFor(model: string): string {
+  const slash = model.lastIndexOf("/");
+  return slash > 0
+    ? `${model.slice(0, slash)}/unrouted`
+    : "__router_unrouted__";
+}
+
+function routerDeploymentParams(model: string): Record<string, unknown> {
+  const sentinel = unroutedModelFor(model);
+  const tiers = {
+    SIMPLE: [sentinel],
+    MEDIUM: [sentinel],
+    COMPLEX: [sentinel],
+    REASONING: [sentinel],
+  };
+  return {
+    model: "auto_router/complexity_router",
+    complexity_router_config: { tiers },
+  };
+}
+
+export interface RouterDeploymentOutcome {
+  created: string[];
+  kept: string[];
+}
+
+/**
+ * Make sure the configured router deployments exist in the gateway. Existing
+ * ones are left untouched; nothing runs when no router is configured.
+ * Idempotent.
+ */
+export async function provisionRouterDeployments(
+  env: ProvisionEnv,
+): Promise<RouterDeploymentOutcome> {
+  if (env.routerModels.length === 0) return { created: [], kept: [] };
+  const masterKey = masterKeyOf(env);
+  const entries = await listModels(env, masterKey);
+  if (entries === null) {
+    throw new Error("gateway model list unavailable");
+  }
+  const existing = new Set(entries.map((entry) => entry.model_name));
+  const created: string[] = [];
+  const kept: string[] = [];
+  for (const model of env.routerModels) {
+    if (existing.has(model)) {
+      kept.push(model);
+      continue;
+    }
+    const answer = await gatewayCall(env, masterKey, "POST", "/model/new", {
+      model_name: model,
+      litellm_params: routerDeploymentParams(model),
+      model_info: { mode: "chat" },
+    });
+    if (answer.status >= 300) {
+      throw new Error(
+        `router deployment '${model}' creation failed: HTTP ${answer.status} ${answer.text}`,
+      );
+    }
+    created.push(model);
+  }
+  return { created, kept };
 }
 
 export async function provisionKeys(

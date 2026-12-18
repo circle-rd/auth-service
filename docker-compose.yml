@@ -153,11 +153,18 @@ services:
       LITELLM_INVENTORY_KEY_FILE: /run/litellm-provisioner/inventory-key
       RESOURCE_SHARING_ENABLED: ${RESOURCE_SHARING_ENABLED:-false}
       RESOURCE_SCHEMES_ENABLED: ${RESOURCE_SCHEMES_ENABLED:-}
+      # Optional gateway routers: names listed with the model entitlements
+      # (when a free/unpriced model is reachable) and provisioned as LiteLLM
+      # auto-router deployments. Empty by default: a standard deployment has no
+      # routing concept.
+      GATEWAY_ROUTER_MODELS: ${GATEWAY_ROUTER_MODELS:-}
+      GATEWAY_ROUTER_APPLICATION_SLUG: ${GATEWAY_ROUTER_APPLICATION_SLUG:-}
       # GPU pools (profile "relay"). The relay origin is the SDK token audience;
       # the device client is provisioned at startup and acts for the application.
+      # Required when the `gpu` scheme is enabled; no defaults on purpose.
       GPU_RELAY_URL: ${GPU_RELAY_URL:-}
-      GPU_SDK_CLIENT_ID: ${GPU_SDK_CLIENT_ID:-raiversed-sdk}
-      GPU_APPLICATION_SLUG: ${GPU_APPLICATION_SLUG:-raiversed}
+      GPU_SDK_CLIENT_ID: ${GPU_SDK_CLIENT_ID:-}
+      GPU_APPLICATION_SLUG: ${GPU_APPLICATION_SLUG:-}
       # SSH profile: envelope key for resource identity keys, and the public
       # host/port used to build the owner validation command. The host stays
       # unset unless the operator supplies the public gateway hostname.
@@ -269,6 +276,9 @@ services:
       LITELLM_URL: http://litellm:4000
       LITELLM_STATE_FILE: /config/secrets.env
       LITELLM_INVENTORY_KEY_FILE: /run/litellm-provisioner/inventory-key
+      # Same value as the auth service: empty leaves the gateway without
+      # router deployments.
+      GATEWAY_ROUTER_MODELS: ${GATEWAY_ROUTER_MODELS:-}
       # Read by the reverse-relay container, which mounts the same volume.
       LITELLM_RELAY_KEY_FILE: /run/litellm-provisioner/relay-key
     volumes:
@@ -367,11 +377,12 @@ services:
       WALLET_MAX_REQUESTS_PER_MINUTE: ${WALLET_MAX_REQUESTS_PER_MINUTE:-120}
       WALLET_MAX_SPEND_PER_MINUTE_USD: ${WALLET_MAX_SPEND_PER_MINUTE_USD:-5}
       WALLET_MAX_CONCURRENT_CALLS: ${WALLET_MAX_CONCURRENT_CALLS:-8}
-      # Router resolution (litellm/autoroute.py): the raiversed/ meta-models
-      # resolve to a concrete target before LiteLLM's allowlist check. Empty
-      # AUTOROUTE_URL disables the hook and keeps explicit models only.
+      # Router resolution (litellm/autoroute.py): router names inside
+      # AUTOROUTE_PREFIXES resolve to a concrete target before LiteLLM's
+      # allowlist check. Empty AUTOROUTE_URL disables the hook and keeps
+      # explicit models only; AUTOROUTE_PREFIXES is required when it is set.
       AUTOROUTE_URL: ${AUTOROUTE_URL:-}
-      AUTOROUTE_PREFIXES: ${AUTOROUTE_PREFIXES:-raiversed/}
+      AUTOROUTE_PREFIXES: ${AUTOROUTE_PREFIXES:-}
       AUTOROUTE_SECRET: ${AUTOROUTE_SECRET:-}
       AUTOROUTE_TIMEOUT_MS: ${AUTOROUTE_TIMEOUT_MS:-500}
     volumes:

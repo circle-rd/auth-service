@@ -36,6 +36,14 @@ const FLAG_KEYS = [
   "REVERSE_AGENT_RESOURCE",
   "REVERSE_AGENT_RESOURCE_NAME",
   "REVERSE_AGENT_ACCESS_TOKEN_TTL_SECONDS",
+  "GATEWAY_ROUTER_MODELS",
+  "GATEWAY_ROUTER_APPLICATION_SLUG",
+  "GPU_RELAY_URL",
+  "GPU_SDK_CLIENT_ID",
+  "GPU_APPLICATION_SLUG",
+  "RESOURCE_SCHEMES_ENABLED",
+  "RESOURCE_SHARING_ENABLED",
+  "OAUTH_DEVICE_GRANT_ENABLED",
 ];
 
 async function loadConfig(overrides: Record<string, string>) {
@@ -249,6 +257,85 @@ describe("config compatibility profile", () => {
     await expect(
       loadConfig({ NODE_ENV: "test", [key]: value }),
     ).rejects.toThrow("exit");
+  });
+});
+
+describe("config gateway routers", () => {
+  it("is empty by default: a standard deployment has no router models", async () => {
+    const config = await loadConfig({ NODE_ENV: "test" });
+    expect(config.resources.routerModels).toEqual([]);
+    expect(config.resources.routerApplicationSlug).toBeNull();
+  });
+
+  it("parses the configured router models and owning application", async () => {
+    const config = await loadConfig({
+      NODE_ENV: "test",
+      GATEWAY_ROUTER_MODELS: "acme/free, acme/efficient, acme/free",
+      GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
+    });
+    expect(config.resources.routerModels).toEqual([
+      "acme/free",
+      "acme/efficient",
+    ]);
+    expect(config.resources.routerApplicationSlug).toBe("acme");
+  });
+
+  it("rejects router models without the owning application slug or namespace", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
+    await expect(
+      loadConfig({ NODE_ENV: "test", GATEWAY_ROUTER_MODELS: "acme/free" }),
+    ).rejects.toThrow("exit");
+    await expect(
+      loadConfig({
+        NODE_ENV: "test",
+        GATEWAY_ROUTER_MODELS: "other/free",
+        GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
+      }),
+    ).rejects.toThrow("exit");
+  });
+});
+
+describe("config GPU pool", () => {
+  it("keeps the GPU pool unset by default", async () => {
+    const config = await loadConfig({ NODE_ENV: "test" });
+    expect(config.gpu.relayUrl).toBeUndefined();
+    expect(config.gpu.sdkClientId).toBeUndefined();
+    expect(config.gpu.applicationSlug).toBeUndefined();
+  });
+
+  it("refuses an incomplete GPU configuration when the gpu scheme is enabled", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
+    await expect(
+      loadConfig({
+        NODE_ENV: "test",
+        RESOURCE_SHARING_ENABLED: "true",
+        RESOURCE_SCHEMES_ENABLED: "llm,gpu",
+        GPU_RELAY_URL: "https://relay.example",
+        OAUTH_DEVICE_GRANT_ENABLED: "true",
+      }),
+    ).rejects.toThrow("exit");
+  });
+
+  it("parses a complete GPU configuration", async () => {
+    const config = await loadConfig({
+      NODE_ENV: "test",
+      RESOURCE_SHARING_ENABLED: "true",
+      RESOURCE_SCHEMES_ENABLED: "llm,gpu",
+      GPU_RELAY_URL: "https://relay.example/",
+      GPU_SDK_CLIENT_ID: "gpu-relay-sdk",
+      GPU_APPLICATION_SLUG: "gpu-app",
+      OAUTH_DEVICE_GRANT_ENABLED: "true",
+      REVERSE_AGENT_RESOURCE: "https://relay.example",
+    });
+    expect(config.gpu.relayUrl).toBe("https://relay.example");
+    expect(config.gpu.sdkClientId).toBe("gpu-relay-sdk");
+    expect(config.gpu.applicationSlug).toBe("gpu-app");
   });
 });
 

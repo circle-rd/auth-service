@@ -104,7 +104,7 @@ export async function createMachineClient(
 }
 
 /**
- * Run the device grant the raiversed SDK uses and return the user access token
+ * Run the device grant the GPU SDK uses and return the user access token
  * the relay forwards to auth-service.
  */
 export async function userRelayToken(
@@ -112,11 +112,15 @@ export async function userRelayToken(
   actor: Actor,
   relayUrl: string,
 ): Promise<string> {
+  const clientId = config.gpu.sdkClientId;
+  if (!clientId) {
+    throw new Error("GPU_SDK_CLIENT_ID must be set to use the GPU SDK device flow");
+  }
   const code = await handle.app.inject({
     method: "POST",
     url: "/api/auth/device/code",
     ...form({
-      client_id: config.gpu.sdkClientId,
+      client_id: clientId,
       scope: "openid profile offline_access gpu:execute",
       resource: relayUrl,
     }),
@@ -148,7 +152,7 @@ export async function userRelayToken(
     ...form({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
       device_code: grant.device_code,
-      client_id: config.gpu.sdkClientId,
+      client_id: clientId,
     }),
   });
   if (token.statusCode !== 200) {

@@ -10,6 +10,8 @@ vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
   process.env.RESOURCE_SHARING_ENABLED = "true";
   process.env.GPU_RELAY_URL = "https://relay.example";
+  process.env.GPU_SDK_CLIENT_ID = "gpu-relay-sdk";
+  process.env.GPU_APPLICATION_SLUG = "gpu-app";
   process.env.OAUTH_DEVICE_GRANT_ENABLED = "true";
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
 });

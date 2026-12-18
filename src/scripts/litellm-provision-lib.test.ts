@@ -18,6 +18,7 @@ import {
   provisionInventoryKey,
   provisionKeys,
   provisionRelayKey,
+  provisionRouterDeployments,
   type ProvisionEnv,
 } from "./litellm-provision-lib.js";
 
@@ -57,6 +58,7 @@ beforeEach(() => {
     inventoryKeyFile: join(dir, "sub", "inventory-key"),
     relayKeyFile: join(dir, "sub", "relay-key"),
     stateFile: join(dir, "secrets.env"),
+    routerModels: [],
   };
   writeFileSync(env.stateFile, "A=1\nLITELLM_MASTER_KEY=sk-master\n");
   calls = [];
@@ -385,6 +387,70 @@ describe("provisionKeys", () => {
   });
 });
 
+describe("provisionRouterDeployments", () => {
+  it("does nothing when no router is configured", async () => {
+    const outcome = await provisionRouterDeployments(env);
+    expect(outcome).toEqual({ created: [], kept: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it("creates the missing auto-router deployments and keeps existing ones", async () => {
+    env.routerModels = [
+      "raiversed/free",
+      "raiversed/efficient",
+      "raiversed/frontier",
+    ];
+    models.push({
+      model_name: "raiversed/free",
+      model_info: { id: "deployment-existing" },
+    });
+
+    const outcome = await provisionRouterDeployments(env);
+
+    expect(outcome).toEqual({
+      created: ["raiversed/efficient", "raiversed/frontier"],
+      kept: ["raiversed/free"],
+    });
+    const created = calls.filter(
+      (call) => call.method === "POST" && call.path === "/model/new",
+    );
+    expect(
+      created.map((call) => (call.body as { model_name: string }).model_name),
+    ).toEqual(["raiversed/efficient", "raiversed/frontier"]);
+    for (const call of created) {
+      expect(call.body).toMatchObject({
+        litellm_params: {
+          model: "auto_router/complexity_router",
+          complexity_router_config: {
+            tiers: {
+              SIMPLE: ["raiversed/unrouted"],
+              MEDIUM: ["raiversed/unrouted"],
+              COMPLEX: ["raiversed/unrouted"],
+              REASONING: ["raiversed/unrouted"],
+            },
+          },
+        },
+      });
+    }
+  });
+
+  it("fails loud when the gateway refuses a router deployment", async () => {
+    env.routerModels = ["raiversed/free"];
+    modelNewStatuses = [500];
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /router deployment/,
+    );
+  });
+
+  it("fails loud when the gateway model list is unavailable", async () => {
+    env.routerModels = ["raiversed/free"];
+    modelInfoStatuses = [500];
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /model list unavailable/,
+    );
+  });
+});
+
 describe("loadProvisionEnv", () => {
   it("requires every variable and trims the trailing slash", () => {
     expect(() => loadProvisionEnv({})).toThrow(/LITELLM_URL/);
@@ -422,5 +488,20 @@ describe("loadProvisionEnv", () => {
         LITELLM_RELAY_KEY_FILE: "/run/keys/relay",
       }).relayKeyFile,
     ).toBe("/run/keys/relay");
+  });
+
+  it("parses the configured router models, empty by default", () => {
+    const base = {
+      LITELLM_URL: "http://litellm:4000",
+      LITELLM_INVENTORY_KEY_FILE: "/k/inventory",
+      LITELLM_STATE_FILE: "/s",
+    };
+    expect(loadProvisionEnv(base).routerModels).toEqual([]);
+    expect(
+      loadProvisionEnv({
+        ...base,
+        GATEWAY_ROUTER_MODELS: "acme/free, acme/efficient, acme/free",
+      }).routerModels,
+    ).toEqual(["acme/free", "acme/efficient"]);
   });
 });

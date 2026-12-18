@@ -49,7 +49,7 @@ export const NATIVE_SCOPES = [
   "tunnel:serve",
   // Authorises a GPU node to join a team pool (reverse-gpu).
   "gpu:serve",
-  // Authorises running a decorated function on a team pool (raiversed SDK).
+  // Authorises running a decorated function on a team pool (the GPU execution SDK).
   "gpu:execute",
   // Injects org_id (activeOrganizationId) in the access token. Clients that
   // need org-scoped data request it with `resource=<audience>` to get a JWT.

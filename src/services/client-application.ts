@@ -5,9 +5,9 @@ import { applications } from "../db/schema.js";
 
 /**
  * The application an OAuth client acts for. A client is linked to its
- * application through `oauthClient.metadata.applicationId` (the raiversed SDK
- * client acts for the `raiversed` application); clients that predate the link
- * use the application whose slug is the client id.
+ * application through `oauthClient.metadata.applicationId` (a GPU SDK client
+ * acts for the application configured as its `GPU_APPLICATION_SLUG`); clients
+ * that predate the link use the application whose slug is the client id.
  */
 export async function loadApplicationForClient(
   clientId: string,

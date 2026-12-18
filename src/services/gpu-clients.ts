@@ -19,20 +19,29 @@ export const GPU_SDK_SCOPES = [
   "gpu:execute",
 ] as const;
 
-const GPU_SDK_NAME = "raiversed SDK";
+const GPU_SDK_NAME = "GPU relay SDK";
 const DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 
 /**
- * Provision the public device-flow client the raiversed SDK signs in with. The
- * client acts for the raiversed application (`GPU_APPLICATION_SLUG`): its users
- * are already members of that application, which scopes the resources they can
+ * Provision the public device-flow client the GPU SDK signs in with. The
+ * client acts for the application named by GPU_APPLICATION_SLUG: its users are
+ * already members of that application, which scopes the resources they can
  * reach. Idempotent: every start converges the rows without touching unrelated
  * clients.
+ *
+ * auth-service only owns the client row, the scopes and the audience: the
+ * client-side implementation is maintained separately (the reference SDK lives
+ * in the `raiversed-sdk` repository).
  */
 export async function ensureGpuSdkClient(): Promise<void> {
   const relayUrl = config.gpu.relayUrl;
-  if (!relayUrl) return;
   const clientId = config.gpu.sdkClientId;
+  const applicationSlug = config.gpu.applicationSlug;
+  if (!relayUrl || !clientId || !applicationSlug) {
+    throw new Error(
+      "[bootstrap] the gpu scheme is enabled but relay or SDK client settings are missing",
+    );
+  }
 
   const [app] = await db
     .select({
@@ -40,11 +49,11 @@ export async function ensureGpuSdkClient(): Promise<void> {
       allowedResources: applications.allowedResources,
     })
     .from(applications)
-    .where(eq(applications.slug, config.gpu.applicationSlug))
+    .where(eq(applications.slug, applicationSlug))
     .limit(1);
   if (!app) {
     throw new Error(
-      `[bootstrap] GPU_APPLICATION_SLUG "${config.gpu.applicationSlug}" is not a registered application`,
+      `[bootstrap] GPU_APPLICATION_SLUG "${applicationSlug}" is not a registered application`,
     );
   }
   if (!app.allowedResources.includes(relayUrl)) {
@@ -127,7 +136,7 @@ export async function ensureGpuSdkClient(): Promise<void> {
     .values({
       id: generateId(),
       identifier: relayUrl,
-      name: "raiversed-gpu-relay",
+      name: "gpu-relay",
       accessTokenTtl: config.reverseAgent.accessTokenTtlSeconds,
     })
     .onConflictDoNothing();
@@ -141,7 +150,7 @@ export async function ensureGpuSdkClient(): Promise<void> {
 
   invalidateAudiencesCache();
   logger.info(
-    { clientId, application: config.gpu.applicationSlug, relayUrl },
-    "[bootstrap] raiversed SDK device client ensured",
+    { clientId, application: applicationSlug, relayUrl },
+    "[bootstrap] GPU SDK device client ensured",
   );
 }

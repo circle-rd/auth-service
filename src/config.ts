@@ -222,9 +222,24 @@ const envSchema = z
     // A scheme whose dedicated service/profile is absent stays disabled even
     // when applications enable it.
     RESOURCE_SCHEMES_ENABLED: z.string().default(""),
-    // GPU pools: the relay public URL (the SDK's token audience) and the public
-    // device-flow client the raiversed SDK authenticates with. Both are required
-    // when `gpu` is enabled so a deployment cannot half-configure sharing.
+    // Comma-separated gateway router (meta-model) names advertised with the
+    // model entitlements and provisioned as LiteLLM auto-router deployments.
+    // Empty by default: a standard auth-service + LiteLLM deployment carries
+    // no routing concept.
+    GATEWAY_ROUTER_MODELS: z.string().default(""),
+    // The application that owns the router resources
+    // (`llm://<slug>/<router>`). Required when GATEWAY_ROUTER_MODELS is set.
+    GATEWAY_ROUTER_APPLICATION_SLUG: z
+      .string()
+      .regex(
+        /^[a-z0-9][a-z0-9_-]{1,62}$/,
+        "must be 2-63 lowercase letters, digits, '_' or '-'",
+      )
+      .optional(),
+    // GPU pools (scheme `gpu`): the relay public URL (the GPU SDK's token
+    // audience) and the public device-flow client the GPU SDK authenticates
+    // with. Both are required when `gpu` is enabled so a deployment cannot
+    // half-configure sharing; there are no defaults.
     GPU_RELAY_URL: z
       .string()
       .url()
@@ -236,16 +251,16 @@ const envSchema = z
         /^[a-z0-9][a-z0-9_-]{1,62}$/,
         "must be 2-63 lowercase letters, digits, '_' or '-'",
       )
-      .default("raiversed-sdk"),
-    // The application the SDK client belongs to: its users are already members
-    // of this application, which is the privacy and grant boundary.
+      .optional(),
+    // The application the GPU SDK client acts for: its users are already
+    // members of this application, which is the privacy and grant boundary.
     GPU_APPLICATION_SLUG: z
       .string()
       .regex(
         /^[a-z0-9][a-z0-9_-]{1,62}$/,
         "must be 2-63 lowercase letters, digits, '_' or '-'",
       )
-      .default("raiversed"),
+      .optional(),
     // Monitoring retention. Startup defaults: 90 days of access events and
     // 400 days of usage records, purged in batches by the sweeper.
     RESOURCE_ACCESS_EVENT_RETENTION_DAYS: z.coerce
@@ -462,6 +477,26 @@ const envSchema = z
     const enabledSchemes = data.RESOURCE_SCHEMES_ENABLED.split(",")
       .map((entry) => entry.trim())
       .filter(Boolean);
+    const routerModels = data.GATEWAY_ROUTER_MODELS.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    if (routerModels.length > 0 && !data.GATEWAY_ROUTER_APPLICATION_SLUG) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["GATEWAY_ROUTER_APPLICATION_SLUG"],
+        message: "is required when GATEWAY_ROUTER_MODELS is set",
+      });
+    }
+    if (routerModels.length > 0 && data.GATEWAY_ROUTER_APPLICATION_SLUG) {
+      const prefix = `${data.GATEWAY_ROUTER_APPLICATION_SLUG}/`;
+      if (!routerModels.every((model) => model.startsWith(prefix))) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["GATEWAY_ROUTER_MODELS"],
+          message: `every router model must start with '${prefix}' (the owning application namespace)`,
+        });
+      }
+    }
     if (enabledSchemes.includes("gpu") && !data.RESOURCE_SHARING_ENABLED) {
       ctx.addIssue({
         code: "custom",
@@ -473,6 +508,20 @@ const envSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["GPU_RELAY_URL"],
+        message: "is required when the gpu scheme is enabled",
+      });
+    }
+    if (enabledSchemes.includes("gpu") && !data.GPU_SDK_CLIENT_ID) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["GPU_SDK_CLIENT_ID"],
+        message: "is required when the gpu scheme is enabled",
+      });
+    }
+    if (enabledSchemes.includes("gpu") && !data.GPU_APPLICATION_SLUG) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["GPU_APPLICATION_SLUG"],
         message: "is required when the gpu scheme is enabled",
       });
     }
@@ -634,6 +683,14 @@ export const config = {
     enabledSchemes: parsed.data.RESOURCE_SCHEMES_ENABLED.split(",")
       .map((entry) => entry.trim())
       .filter(Boolean),
+    routerModels: [
+      ...new Set(
+        parsed.data.GATEWAY_ROUTER_MODELS.split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+    ],
+    routerApplicationSlug: parsed.data.GATEWAY_ROUTER_APPLICATION_SLUG ?? null,
     accessEventRetentionDays: parsed.data.RESOURCE_ACCESS_EVENT_RETENTION_DAYS,
     usageRecordRetentionDays: parsed.data.RESOURCE_USAGE_RECORD_RETENTION_DAYS,
     grantRetentionDays: parsed.data.RESOURCE_GRANT_RETENTION_DAYS,

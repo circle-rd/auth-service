@@ -16,6 +16,8 @@ vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
   process.env.RESOURCE_SHARING_ENABLED = "true";
   process.env.GPU_RELAY_URL = "https://relay.example";
+  process.env.GPU_SDK_CLIENT_ID = "gpu-relay-sdk";
+  process.env.GPU_APPLICATION_SLUG = "gpu-app";
   process.env.OAUTH_DEVICE_GRANT_ENABLED = "true";
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
 });
@@ -51,7 +53,7 @@ beforeAll(async () => {
   await syncBuiltinSchemes();
   await ensureCatalogueApplication();
 
-  const raiversed = await handle.app.inject({
+  const gpuApp = await handle.app.inject({
     method: "POST",
     url: "/api/admin/applications",
     headers: {
@@ -59,15 +61,15 @@ beforeAll(async () => {
       "content-type": "application/json",
     },
     payload: JSON.stringify({
-      name: "raiversed",
-      slug: "raiversed",
+      name: "gpu-app",
+      slug: "gpu-app",
       isPublic: true,
       resourceSharingEnabled: true,
       autoShareRelayModels: true,
       allowedResources: [RELAY_URL],
     }),
   });
-  expect(raiversed.statusCode).toBe(201);
+  expect(gpuApp.statusCode).toBe(201);
   await ensureGpuSdkClient();
 
   machineToken = await createMachineClient(handle, superadmin, "gpu-relay", [
@@ -99,7 +101,7 @@ describe("gateway gpu authorize", () => {
     expect(res.json()).toMatchObject({
       decision: "allow",
       subjectId: owner.id,
-      applicationSlug: "raiversed",
+      applicationSlug: "gpu-app",
       resourceUri: NODE_URI,
     });
   });

@@ -1,14 +1,14 @@
-"""Resolve a CIRCLE router name per request, before LiteLLM's allowlist check.
+"""Resolve a router name per request, before LiteLLM's allowlist check.
 
-The resolver lives in raiversed. This hook only knows prefixes, a URL and a
+The resolver is an external service. This hook only knows prefixes, a URL and a
 shared secret: it normalises the request into human turns, passes the entitled
 ids with their gateway facts, and rewrites the model to the target the resolver
 picked. A resolver failure refuses the router name with 503 (RTR_003); explicit
-model names are untouched.
+model names are untouched. The hook is disabled unless AUTOROUTE_URL is set.
 
 The rewrite runs inside `custom_auth`, which LiteLLM calls before its own model
 allowlist and deployment selection (verified on 1.108.8, 1.108.9 and
-1.110.0-rc.3, see docs/meta-router-architecture.md S1).
+1.110.0-rc.3).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def _prefixes(raw: str) -> tuple[str, ...]:
 AUTOROUTE_URL = os.environ.get("AUTOROUTE_URL", "").strip()
 AUTOROUTE_ENABLED = bool(AUTOROUTE_URL)
 AUTOROUTE_SECRET = required_env("AUTOROUTE_SECRET") if AUTOROUTE_ENABLED else ""
-AUTOROUTE_PREFIXES = _prefixes(os.environ.get("AUTOROUTE_PREFIXES", "raiversed/"))
+AUTOROUTE_PREFIXES = _prefixes(os.environ.get("AUTOROUTE_PREFIXES", ""))
 if AUTOROUTE_ENABLED and not AUTOROUTE_PREFIXES:
     raise RuntimeError("AUTOROUTE_PREFIXES must name at least one prefix")
 AUTOROUTE_TIMEOUT_S = env_float("AUTOROUTE_TIMEOUT_MS", 500.0) / 1000.0

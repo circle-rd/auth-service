@@ -13,6 +13,7 @@ import {
 import { syncAndAnnounce } from "./gateway-inventory-sync.js";
 import { listAccessibleResources } from "./resources/access.js";
 import type { CallerApplication } from "./resources/application-scope.js";
+import { config } from "../config.js";
 import {
   gatewayNameOfLocator,
   litellmLocatorName,
@@ -214,7 +215,7 @@ export async function listGatewayEntitlements(
   }
 
   // The hook passes these facts with the entitled ids to the resolver, which
-  // adds the facts raiversed owns (relay availability, owner prices, tiers).
+  // adds the facts it owns (relay availability, owner prices, tiers).
   const gatewayFacts: Record<string, ResourceGatewayFacts> = {};
   for (const model of models) {
     const facts = gatewayFactsFromMetadata(modelMetadata.get(model) ?? {}, {
@@ -223,8 +224,21 @@ export async function listGatewayEntitlements(
     if (facts !== null) gatewayFacts[model] = facts;
   }
 
+  // Configured gateway routers are offered as soon as one reachable model
+  // costs nothing (free or unpriced); they are listed through the same model
+  // list and never count as that free model. The routing hook rewrites them
+  // before the allowlist check.
+  const routerModels = config.resources.routerModels;
+  const hasFreeOrUnpricedModel = [...models].some((model) => {
+    const facts = gatewayFacts[model];
+    return facts === undefined || facts.pricing === null || facts.pricing.free;
+  });
+
   return {
-    models: [...models],
+    models:
+      hasFreeOrUnpricedModel && routerModels.length > 0
+        ? [...models, ...routerModels]
+        : [...models],
     gatewayFacts,
     agents: [...agents],
     mcpServers: [...mcpServers],

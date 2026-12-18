@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  process.env.GATEWAY_ROUTER_MODELS =
+    "raiversed/free,raiversed/efficient,raiversed/frontier";
+  process.env.GATEWAY_ROUTER_APPLICATION_SLUG = "raiversed";
+});
+
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
@@ -926,6 +933,32 @@ describe("generic resource core", () => {
       "agent://app-a/analyst",
       "llm://app-a/gpt-x",
       "mcp://app-a/server-x/tool/search",
+    ]);
+    // Every reachable model is paid: routers are not offered.
+    expect(entitlements.models).toEqual(["gpt-x"]);
+
+    await db
+      .update(gatewayObjects)
+      .set({
+        metadata: {
+          pricing: {
+            free: true,
+            inputPerToken: 0,
+            outputPerToken: 0,
+            source: "litellm",
+            stale: false,
+          },
+          mode: "chat",
+          tags: ["text"],
+        },
+      })
+      .where(eq(gatewayObjects.objectName, "gpt-x"));
+    const withFree = await listGatewayEntitlements(seedData.ownerId, callerA(seedData));
+    expect(withFree.models).toEqual([
+      "gpt-x",
+      "raiversed/free",
+      "raiversed/efficient",
+      "raiversed/frontier",
     ]);
   });
 

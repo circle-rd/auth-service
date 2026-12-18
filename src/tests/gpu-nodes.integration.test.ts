@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   process.env.RESOURCE_SCHEMES_ENABLED = "llm,agent,mcp,ssh,gpu";
   process.env.GPU_RELAY_URL = "https://relay.example";
+  process.env.GPU_SDK_CLIENT_ID = "gpu-relay-sdk";
+  process.env.GPU_APPLICATION_SLUG = "gpu-app";
   process.env.OAUTH_DEVICE_GRANT_ENABLED = "true";
   process.env.RESOURCE_SHARING_ENABLED = "true";
   process.env.REVERSE_AGENT_RESOURCE = "https://relay.example";
@@ -83,8 +85,8 @@ async function seedSdkApplication(): Promise<string> {
   const [app] = await db
     .insert(applications)
     .values({
-      name: "raiversed",
-      slug: "raiversed",
+      name: "gpu-app",
+      slug: "gpu-app",
       resourceSharingEnabled: true,
       autoShareRelayModels: true,
       allowedResources: [RELAY],
@@ -141,7 +143,7 @@ describe("GPU node declaration", () => {
     expect(await grantsOf()).toEqual([
       {
         subjectType: "application",
-        subjectId: "raiversed",
+        subjectId: "gpu-app",
         permission: "read",
         createdBy: "alice-id",
       },
@@ -261,7 +263,7 @@ describe("GPU node authorization", () => {
   it("allows the owner and denies others before any grant exists", async () => {
     const appId = await seedSdkApplication();
     await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
-    const caller = { id: appId, slug: "raiversed" };
+    const caller = { id: appId, slug: "gpu-app" };
     const resourceUri = "gpu://u-alice/rig-1a2b";
 
     const allowed = await authorize({
@@ -299,7 +301,7 @@ describe("GPU node authorization", () => {
     });
     const decision = await authorize({
       subjectId: "bob-id",
-      caller: { id: appId, slug: "raiversed" },
+      caller: { id: appId, slug: "gpu-app" },
       resourceUri: "gpu://u-alice/rig-1a2b",
       audience: RELAY,
       permission: "read",
@@ -312,7 +314,7 @@ describe("GPU node authorization", () => {
     await declareGpuNode({ ownerSub: "alice-id", resourceName: "rig-1a2b" });
     const decision = await authorize({
       subjectId: "alice-id",
-      caller: { id: appId, slug: "raiversed" },
+      caller: { id: appId, slug: "gpu-app" },
       resourceUri: "gpu://u-alice/rig-1a2b",
       audience: "https://unknown.example",
       permission: "read",
@@ -327,10 +329,10 @@ describe("GPU usage attribution", () => {
     const [app] = await db
       .select({ id: applications.id })
       .from(applications)
-      .where(eq(applications.slug, "raiversed"));
+      .where(eq(applications.slug, "gpu-app"));
     return {
       subjectId: "alice-id",
-      caller: { id: app!.id, slug: "raiversed" },
+      caller: { id: app!.id, slug: "gpu-app" },
       resourceId: resource!.id,
       resourceUri: resource!.uri,
       requestId,
@@ -385,7 +387,7 @@ describe("GPU usage attribution", () => {
     await expect(
       recordUsageEvent({
         subjectId: "alice-id",
-        caller: { id: catalogue!.id, slug: "raiversed" },
+        caller: { id: catalogue!.id, slug: "gpu-app" },
         resourceId: resource!.id,
         resourceUri: resource!.uri,
         requestId: "b".repeat(64),

@@ -1,5 +1,12 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  process.env.GATEWAY_ROUTER_MODELS =
+    "raiversed/free,raiversed/efficient,raiversed/frontier";
+  process.env.GATEWAY_ROUTER_APPLICATION_SLUG = "raiversed";
+});
+
 import { db } from "../db/index.js";
 import { resourceGrants, resources } from "../db/resource-schema.js";
 import { applications } from "../db/schema.js";
@@ -14,12 +21,12 @@ import { makeAuthServer, type AuthServerHandle } from "./helpers/server.js";
 let handle: AuthServerHandle;
 let appId: string;
 
-async function seedRaiversedApplication(): Promise<void> {
+async function seedRouterApplication(): Promise<void> {
   await syncBuiltinSchemes();
   const [app] = await db
     .insert(applications)
     .values({
-      name: "Raiversed",
+      name: "Router App",
       slug: "raiversed",
       resourceSharingEnabled: true,
     })
@@ -39,11 +46,11 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await cleanDb();
-  await seedRaiversedApplication();
+  await seedRouterApplication();
 });
 
 describe("router resources", () => {
-  it("declares the three routers as validated llm resources with an everyone read grant", async () => {
+  it("declares the configured routers as validated llm resources with an everyone read grant", async () => {
     await ensureRouterResources();
 
     const rows = await db.select().from(resources).orderBy(resources.locator);
@@ -93,7 +100,7 @@ describe("router resources", () => {
     expect(grants[0]?.revokedAt).not.toBeNull();
   });
 
-  it("creates nothing when the raiversed application is absent", async () => {
+  it("creates nothing when the configured application is absent", async () => {
     await cleanDb();
     await ensureRouterResources();
     expect(await db.select().from(resources)).toHaveLength(0);

@@ -1,36 +1,38 @@
 import { and, eq, isNull } from "drizzle-orm";
+import { config } from "../../config.js";
 import { db } from "../../db/index.js";
 import { resourceGrants, resources } from "../../db/resource-schema.js";
 import { logger } from "../../logger.js";
-import { findActiveApplicationBySlug } from "./apps.js";
 import { insertResourceGrant } from "./grants.js";
+import { findActiveApplicationBySlug } from "./apps.js";
 import { createResource, markResourceValidated } from "./registry.js";
 import { isSchemeEnabledForApplication } from "./scheme-service.js";
-
-export const ROUTER_APPLICATION_SLUG = "raiversed";
-export const ROUTER_MODELS = [
-  "raiversed/free",
-  "raiversed/efficient",
-  "raiversed/frontier",
-] as const;
 
 const ROUTER_ACTOR = "system:router-resources";
 
 /**
- * The three CIRCLE router resources: `llm://raiversed/<router>` owned by the
- * raiversed application, validated, with an `everyone` read grant. They have
- * no gateway object (a router has no deployment): LiteLLM rewrites the name
- * before its allowlist check, so a router never needs a gateway link.
+ * The configured gateway router resources: `llm://<model>` owned by the
+ * configured application, validated, with an `everyone` read grant. They have
+ * no gateway object (a router has no deployment): the routing hook rewrites
+ * the name before its allowlist check, so a router never needs a gateway link.
  * Idempotent and never deletes: a missing resource or grant is created, an
  * existing one is left alone, and a held grant (revoked or not) is not granted
- * again.
+ * again. Nothing happens when GATEWAY_ROUTER_MODELS is unset.
  */
 export async function ensureRouterResources(): Promise<void> {
-  const application = await findActiveApplicationBySlug(
-    ROUTER_APPLICATION_SLUG,
-  );
+  const models = config.resources.routerModels;
+  const slug = config.resources.routerApplicationSlug;
+  if (models.length === 0) return;
+  if (slug === null) {
+    logger.warn(
+      "[res] GATEWAY_ROUTER_APPLICATION_SLUG is unset; router resources skipped",
+    );
+    return;
+  }
+  const application = await findActiveApplicationBySlug(slug);
   if (!application) {
     logger.info(
+      { application: slug },
       "[res] router application is not registered; router resources skipped",
     );
     return;
@@ -42,7 +44,7 @@ export async function ensureRouterResources(): Promise<void> {
     );
     return;
   }
-  for (const model of ROUTER_MODELS) {
+  for (const model of models) {
     const uri = `llm://${model}`;
     let [row] = await db
       .select({ id: resources.id, status: resources.status })

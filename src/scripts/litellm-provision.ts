@@ -1,4 +1,8 @@
-import { loadProvisionEnv, provisionKeys } from "./litellm-provision-lib.js";
+import {
+  loadProvisionEnv,
+  provisionKeys,
+  provisionRouterDeployments,
+} from "./litellm-provision-lib.js";
 
 function describe(label: string, outcome: string): string {
   if (outcome === "kept") return `✓ gateway ${label} key already in place\n`;
@@ -13,9 +17,14 @@ function describe(label: string, outcome: string): string {
  * start.
  */
 async function main(): Promise<void> {
-  const { inventory, relay } = await provisionKeys(loadProvisionEnv());
+  const env = loadProvisionEnv();
+  const { inventory, relay } = await provisionKeys(env);
   process.stdout.write(describe("inventory", inventory));
   process.stdout.write(describe("relay", relay));
+  const routers = await provisionRouterDeployments(env);
+  process.stdout.write(
+    `✓ router deployments: ${routers.created.length} created, ${routers.kept.length} kept\n`,
+  );
 }
 
 main().catch((err: unknown) => {

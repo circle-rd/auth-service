@@ -44,3 +44,6 @@ litellm-gateway-config.json
 *.docx
 test-results/
 playwright-report/
+
+# Strix audit output
+strix_runs/

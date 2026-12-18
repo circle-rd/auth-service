@@ -1171,6 +1171,20 @@ export const auth = betterAuth({
           string | undefined;
         return role === "admin" || role === "superadmin";
       },
+      // Public SDK clients authenticate with `none` at the token endpoint, so
+      // discovery must advertise it (RFC 8414); clients that follow it would
+      // otherwise conclude public clients are unsupported.
+      advertisedMetadata: {
+        token_endpoint_auth_methods_supported: [
+          "client_secret_basic",
+          "client_secret_post",
+          "private_key_jwt",
+          "none",
+        ],
+      },
+      // Tolerate a few seconds of clock skew on private_key_jwt client
+      // assertions (nbf/exp/iat); strict zero-skew rejects healthy clients.
+      assertionClockTolerance: 30,
       // Protected OAuth resources (RFC 8707 audiences) live in the
       // `oauth_resource` table, synced from applications.url by
       // services/oauth-resources.ts, and linked to their client via

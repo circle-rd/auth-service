@@ -210,11 +210,18 @@ describe("reverse-agent OAuth device grant", () => {
       jwks_uri: string;
       token_endpoint: string;
       device_authorization_endpoint: string;
+      token_endpoint_auth_methods_supported: string[];
     }>();
     expect(meta.issuer).toBe("http://localhost:3001");
     expect(meta.token_endpoint).toContain("/oauth2/token");
     expect(meta.device_authorization_endpoint).toContain("/device/code");
     expect(meta.jwks_uri).toContain("/jwks");
+    expect(meta.token_endpoint_auth_methods_supported).toEqual([
+      "client_secret_basic",
+      "client_secret_post",
+      "private_key_jwt",
+      "none",
+    ]);
   });
 
   it("rotates the refresh token and refuses replay", async () => {

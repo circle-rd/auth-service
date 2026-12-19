@@ -17,8 +17,7 @@ import {
   resolvePricing,
   storedPricingOf,
   type EffectivePricing,
-} from "./routing-plans/pricing.js";
-import { modelFactsOf, type StoredModelFacts } from "./model-facts.js";
+} from "./model-pricing.js";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const UPSERT_CHUNK = 100;
@@ -249,7 +248,6 @@ function activeMcpServer(server: z.infer<typeof mcpServerSchema>): boolean {
 
 async function fetchInventory(
   previousPricing: ReadonlyMap<string, EffectivePricing>,
-  previousFacts: ReadonlyMap<string, StoredModelFacts>,
   previousContext: ReadonlyMap<string, number>,
 ): Promise<InventoryRow[]> {
   const [modelsRaw, agentsRaw, mcpRaw, detailsRead] = await Promise.all([
@@ -303,9 +301,6 @@ async function fetchInventory(
           : {}),
         pricing,
         ...(contextLength !== null ? { contextLength } : {}),
-        ...(previousFacts.has(model.id)
-          ? { modelFacts: previousFacts.get(model.id) }
-          : {}),
       },
     });
   }
@@ -362,11 +357,7 @@ export async function syncGatewayInventory(): Promise<{
   if (!config.litellm.url) return { count: 0, changed: false };
   const syncStartedAt = new Date();
   const previous = await mirroredState();
-  const rows = await fetchInventory(
-    previous.pricing,
-    previous.facts,
-    previous.contextLengths,
-  );
+  const rows = await fetchInventory(previous.pricing, previous.contextLengths);
   const before = await modelFingerprint();
   await db.transaction(async (tx) => {
     // Retire every mirrored row first so a provider id change cannot collide
@@ -420,7 +411,6 @@ export async function syncGatewayInventory(): Promise<{
 
 async function mirroredState(): Promise<{
   pricing: Map<string, EffectivePricing>;
-  facts: Map<string, StoredModelFacts>;
   contextLengths: Map<string, number>;
 }> {
   const rows = await db
@@ -431,13 +421,10 @@ async function mirroredState(): Promise<{
     .from(gatewayObjects)
     .where(eq(gatewayObjects.kind, "model"));
   const pricing = new Map<string, EffectivePricing>();
-  const facts = new Map<string, StoredModelFacts>();
   const contextLengths = new Map<string, number>();
   for (const row of rows) {
     const stored = storedPricingOf(row.metadata);
     if (stored) pricing.set(row.litellmId, stored);
-    const storedFacts = modelFactsOf(row.metadata);
-    if (storedFacts) facts.set(row.litellmId, storedFacts);
     const storedContext = row.metadata.contextLength;
     if (
       typeof storedContext === "number" &&
@@ -447,7 +434,7 @@ async function mirroredState(): Promise<{
       contextLengths.set(row.litellmId, storedContext);
     }
   }
-  return { pricing, facts, contextLengths };
+  return { pricing, contextLengths };
 }
 
 async function modelFingerprint(): Promise<string> {

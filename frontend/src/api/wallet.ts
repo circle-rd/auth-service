@@ -230,3 +230,9 @@ export async function createCardValidation(): Promise<{ url: string }> {
   if (USE_MOCK) return { url: '/profile?card=success' };
   return apiFetch<{ url: string }>('/user/billing/payment-method/checkout', { method: 'POST' });
 }
+
+/** Detach the saved card at Stripe and forget it. Idempotent: no card saved is a no-op. */
+export async function deleteSavedCard(): Promise<void> {
+  if (USE_MOCK) return;
+  await apiFetch<void>('/user/billing/payment-method', { method: 'DELETE' });
+}

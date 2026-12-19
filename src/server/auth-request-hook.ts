@@ -94,6 +94,9 @@ export function registerAuthRequestHook(
         "Access-Control-Allow-Methods",
         "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       );
+      // Cross-origin browser clients must be able to read the 401 DPoP/Bearer
+      // challenges the OAuth provider emits on its endpoints.
+      reply.raw.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate");
     }
     if (req.method === "OPTIONS") {
       reply.raw.writeHead(204);

@@ -17,7 +17,6 @@ const {
   mockLoadApp,
   mockResolveKey,
   mockTouchKey,
-  mockApplyFacts,
 } = vi.hoisted(() => ({
   mockRequireMachineScope: vi.fn(),
   mockListEntitlements: vi.fn(),
@@ -26,7 +25,6 @@ const {
   mockLoadApp: vi.fn(),
   mockResolveKey: vi.fn(),
   mockTouchKey: vi.fn(),
-  mockApplyFacts: vi.fn(),
 }));
 
 vi.mock("../services/machine-auth.js", () => ({
@@ -47,9 +45,7 @@ vi.mock("../services/oauth-tokens.js", () => ({
 }));
 vi.mock("../services/resources/application-scope.js", () => ({
   loadSharingApplicationBySlug: mockLoadApp,
-}));
-vi.mock("../services/gateway-model-facts.js", () => ({
-  applyGatewayModelFacts: mockApplyFacts,
+  loadSharingApplicationForClient: mockLoadApp,
 }));
 
 const { gatewayInternalRoutes } = await import("./gateway-internal.js");
@@ -79,7 +75,6 @@ beforeEach(() => {
     mockLoadApp,
     mockResolveKey,
     mockTouchKey,
-    mockApplyFacts,
   ]) {
     mock.mockReset();
   }
@@ -98,13 +93,12 @@ beforeEach(() => {
   });
   mockListEntitlements.mockResolvedValue({
     models: ["gpt-x"],
+    gatewayFacts: {},
     agents: [],
     mcpServers: [],
     mcpToolPermissions: {},
     resources: [],
-    routing: {},
   });
-  mockApplyFacts.mockResolvedValue({ updated: 0, ignored: 0 });
   mockResolveKey.mockResolvedValue({
     keyId: KEY_ID,
     userId: "user_abc",
@@ -120,41 +114,21 @@ const introspect = (payload: unknown = { token: TOKEN }) =>
     payload: payload as Record<string, unknown>,
   });
 
-describe("model facts receiver", () => {
-  it("requires the facts scope and merges the batch", async () => {
-    const facts = {
-      generatedAt: "2026-11-30T10:00:00.000Z",
-      facts: [
-        {
-          model: "u-a/qwen",
-          qualityTier: 3,
-          speedTier: "fast",
-          updatedAt: "2026-11-30T09:59:30.000Z",
-        },
-      ],
-    };
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/internal/gateway/model-facts",
-      headers: { authorization: "Bearer machine" },
-      payload: facts,
-    });
-    expect(res.statusCode).toBe(204);
-    expect(mockRequireMachineScope).toHaveBeenCalledWith(
-      "Bearer machine",
-      "gateway:model-facts:write",
-    );
-    expect(mockApplyFacts).toHaveBeenCalledWith(facts, expect.any(Date));
-  });
-});
-
 describe("gateway entitlements by token introspection", () => {
   it("derives the user and application from the token, not from the caller", async () => {
+    mockVerifyBearer.mockResolvedValueOnce({
+      clientId: "sdk-client",
+      userId: "user_abc",
+      audiences: ["https://llm.example"],
+      scopes: ["gpu:execute"],
+      expiresAt: null,
+    });
     const res = await introspect();
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       subjectId: "user_abc",
-      clientId: "consumer-app",
+      // The LiteLLM hook compares this with the token's azp.
+      clientId: "sdk-client",
       models: ["gpt-x"],
     });
     expect(mockRequireMachineScope).toHaveBeenCalledWith(
@@ -162,6 +136,7 @@ describe("gateway entitlements by token introspection", () => {
       "gateway:entitlements:read",
     );
     expect(mockVerifyBearer).toHaveBeenCalledWith(TOKEN);
+    expect(mockLoadApp).toHaveBeenCalledWith("sdk-client");
     expect(mockListEntitlements).toHaveBeenCalledWith(
       "user_abc",
       { id: APP_ID, slug: "consumer-app" },
@@ -190,6 +165,40 @@ describe("gateway entitlements by token introspection", () => {
     const res = await introspect({ token: TOKEN, pool: "org 1/../x" });
     expect(res.statusCode).toBe(400);
     expect(mockListEntitlements).not.toHaveBeenCalled();
+  });
+
+  it("exposes the gateway facts of each entitled model to the hook", async () => {
+    const facts = {
+      pricing: {
+        free: false,
+        inputPerToken: 0.000002,
+        outputPerToken: 0.000006,
+      },
+      supports: {
+        functionCalling: true,
+        vision: false,
+        videoInput: false,
+        audioInput: false,
+        audioOutput: false,
+      },
+      mode: "chat",
+      tags: ["text", "tools"],
+      contextLength: 128000,
+    };
+    mockListEntitlements.mockResolvedValueOnce({
+      models: ["gpt-x"],
+      gatewayFacts: { "gpt-x": facts },
+      agents: [],
+      mcpServers: [],
+      mcpToolPermissions: {},
+      resources: [],
+    });
+    const res = await introspect();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      models: ["gpt-x"],
+      gatewayFacts: { "gpt-x": facts },
+    });
   });
 
   it("signs a decision for that user and application, handed to the caller", async () => {

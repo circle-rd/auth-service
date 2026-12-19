@@ -7,12 +7,14 @@ import {
 } from "../db/gateway-schema.js";
 import { logger } from "../logger.js";
 import {
-  emptyRoutingTargets,
-  resolveRoutingTargets,
-} from "./routing-plans/resolve-routing.js";
+  gatewayFactsFromMetadata,
+  type ResourceGatewayFacts,
+} from "./gateway-facts.js";
+import { storedPricingOf } from "./model-pricing.js";
 import { syncAndAnnounce } from "./gateway-inventory-sync.js";
 import { listAccessibleResources } from "./resources/access.js";
 import type { CallerApplication } from "./resources/application-scope.js";
+import { config } from "../config.js";
 import {
   gatewayNameOfLocator,
   litellmLocatorName,
@@ -35,11 +37,11 @@ export interface GatewayEntitlementResource {
 
 export interface GatewayEntitlements {
   models: string[];
+  gatewayFacts: Record<string, ResourceGatewayFacts>;
   agents: string[];
   mcpServers: string[];
   mcpToolPermissions: Record<string, string[]>;
   resources: GatewayEntitlementResource[];
-  routing: Record<string, string | null>;
 }
 
 type InventoryTarget =
@@ -147,11 +149,11 @@ export async function listGatewayEntitlements(
   if (lite.length === 0) {
     return {
       models: [],
+      gatewayFacts: {},
       agents: [],
       mcpServers: [],
       mcpToolPermissions: {},
       resources: [],
-      routing: emptyRoutingTargets(),
     };
   }
   const links = await db
@@ -213,20 +215,35 @@ export async function listGatewayEntitlements(
     });
   }
 
-  const routing = await resolveRoutingTargets(
-    {
-      subjectId: userId,
-      applicationId: caller.slug,
-      pool: options.pool ?? null,
-    },
-    [...models].map((name) => ({
-      name,
-      metadata: modelMetadata.get(name) ?? {},
-    })),
-  );
+  // The hook passes these facts with the entitled ids to the resolver, which
+  // adds the facts it owns (relay availability, owner prices, tiers).
+  const gatewayFacts: Record<string, ResourceGatewayFacts> = {};
+  for (const model of models) {
+    const facts = gatewayFactsFromMetadata(modelMetadata.get(model) ?? {}, {
+      model,
+    });
+    if (facts !== null) gatewayFacts[model] = facts;
+  }
+
+  // Configured gateway routers are offered as soon as one reachable model
+  // costs nothing (free or unpriced); they are listed through the same model
+  // list and never count as that free model. Stale pricing is unknown, not
+  // free. The routing hook rewrites them before the allowlist check.
+  const routerModels = config.resources.routerModels;
+  const hasFreeOrUnpricedModel = [...models].some((model) => {
+    const facts = gatewayFacts[model];
+    if (facts === undefined || facts.pricing === null) return true;
+    if (!facts.pricing.free) return false;
+    const stored = storedPricingOf(modelMetadata.get(model) ?? {});
+    return stored !== null && !stored.stale;
+  });
 
   return {
-    models: [...models],
+    models:
+      hasFreeOrUnpricedModel && routerModels.length > 0
+        ? [...models, ...routerModels]
+        : [...models],
+    gatewayFacts,
     agents: [...agents],
     mcpServers: [...mcpServers],
     mcpToolPermissions: Object.fromEntries(
@@ -235,6 +252,5 @@ export async function listGatewayEntitlements(
         .map(([server, names]) => [server, [...names]]),
     ),
     resources,
-    routing,
   };
 }

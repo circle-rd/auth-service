@@ -1,6 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
+import {
+  routerDeploymentParams,
+  routerParamsMismatch,
+  routerSentinelFor,
+} from "./litellm-router-lib.js";
 
 /**
  * Gateway user that owns the inventory key. It is a read-only administrator:
@@ -39,6 +44,9 @@ const provisionEnvSchema = z.object({
     .min(1)
     .default("/run/litellm-provisioner/relay-key"),
   LITELLM_STATE_FILE: z.string().min(1),
+  // Comma-separated router names to provision as LiteLLM auto-router
+  // deployments. Empty by default: a standard gateway has no router models.
+  GATEWAY_ROUTER_MODELS: z.string().default(""),
 });
 
 export interface ProvisionEnv {
@@ -46,6 +54,7 @@ export interface ProvisionEnv {
   inventoryKeyFile: string;
   relayKeyFile: string;
   stateFile: string;
+  routerModels: readonly string[];
 }
 
 export function loadProvisionEnv(
@@ -61,6 +70,13 @@ export function loadProvisionEnv(
     inventoryKeyFile: parsed.data.LITELLM_INVENTORY_KEY_FILE,
     relayKeyFile: parsed.data.LITELLM_RELAY_KEY_FILE,
     stateFile: parsed.data.LITELLM_STATE_FILE,
+    routerModels: [
+      ...new Set(
+        parsed.data.GATEWAY_ROUTER_MODELS.split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      ),
+    ],
   };
 }
 
@@ -179,6 +195,7 @@ const modelInfoSchema = z
       z
         .object({
           model_name: z.string(),
+          litellm_params: z.record(z.string(), z.unknown()).optional(),
           model_info: z.object({ id: z.string().min(1) }).optional(),
         })
         .passthrough(),
@@ -188,6 +205,7 @@ const modelInfoSchema = z
 
 interface ModelInfoEntry {
   model_name: string;
+  litellm_params?: Record<string, unknown>;
   model_info?: { id: string };
 }
 
@@ -392,6 +410,89 @@ export async function provisionRelayKey(
   env: ProvisionEnv,
 ): Promise<ProvisionOutcome> {
   return provisionKey(env, RELAY_SPEC, env.relayKeyFile);
+}
+
+/**
+ * The configured routers exist as LiteLLM auto-router deployments so they show
+ * up in `/v1/models` for entitled keys. The routing hook rewrites the name
+ * before deployment selection, so the deployment is never reached for a
+ * rewritten request. Every complexity tier points at a verified-missing
+ * sentinel: a call that bypasses the hook fails closed instead of routing on
+ * LiteLLM's default tier models (which would ignore caller entitlements).
+ */
+export interface RouterDeploymentOutcome {
+  created: string[];
+  kept: string[];
+}
+
+/**
+ * Make sure the configured router deployments exist in the gateway. Every
+ * configured router is validated before any deployment is created, so a
+ * refused run leaves no partial state. Existing deployments are kept only when
+ * they match the expected fail-closed shape; nothing runs when no router is
+ * configured. Idempotent.
+ */
+export async function provisionRouterDeployments(
+  env: ProvisionEnv,
+): Promise<RouterDeploymentOutcome> {
+  if (env.routerModels.length === 0) return { created: [], kept: [] };
+  const masterKey = masterKeyOf(env);
+  const entries = await listModels(env, masterKey);
+  if (entries === null) {
+    throw new Error("gateway model list unavailable");
+  }
+  const entriesByName = new Map<string, ModelInfoEntry[]>();
+  for (const entry of entries) {
+    const existing = entriesByName.get(entry.model_name);
+    if (existing) existing.push(entry);
+    else entriesByName.set(entry.model_name, [entry]);
+  }
+  const configured = new Set(env.routerModels);
+  for (const model of env.routerModels) {
+    const sentinel = routerSentinelFor(model);
+    if (entriesByName.has(sentinel) || configured.has(sentinel)) {
+      throw new Error(
+        `router sentinel '${sentinel}' for '${model}' already exists in the gateway; refusing to create the auto-router`,
+      );
+    }
+  }
+  const missing: string[] = [];
+  const kept: string[] = [];
+  for (const model of env.routerModels) {
+    const matches = entriesByName.get(model) ?? [];
+    if (matches.length > 1) {
+      throw new Error(
+        `router deployment '${model}' has ${matches.length} gateway entries; expected at most one`,
+      );
+    }
+    const existing = matches[0];
+    if (existing === undefined) {
+      missing.push(model);
+      continue;
+    }
+    const mismatch = routerParamsMismatch(model, existing.litellm_params);
+    if (mismatch !== null) {
+      throw new Error(
+        `router deployment '${model}' is not the expected fail-closed auto-router (${mismatch})`,
+      );
+    }
+    kept.push(model);
+  }
+  const created: string[] = [];
+  for (const model of missing) {
+    const answer = await gatewayCall(env, masterKey, "POST", "/model/new", {
+      model_name: model,
+      litellm_params: routerDeploymentParams(model),
+      model_info: { mode: "chat" },
+    });
+    if (answer.status >= 300) {
+      throw new Error(
+        `router deployment '${model}' creation failed: HTTP ${answer.status} ${answer.text}`,
+      );
+    }
+    created.push(model);
+  }
+  return { created, kept };
 }
 
 export async function provisionKeys(

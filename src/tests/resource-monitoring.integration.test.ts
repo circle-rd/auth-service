@@ -203,6 +203,43 @@ describe("resource monitoring", () => {
     expect(guest.used).toMatchObject({ calls: 2, totalTokens: 20, costUsd: "0.40" });
   });
 
+  it("reports the gross usage a provider is owed on pooled resources", async () => {
+    const seeded = await seed();
+    await db.insert(resourceUsageRecords).values({
+      occurredAt: new Date(),
+      resourceId: null,
+      uri: "gpu://team-a",
+      scheme: "gpu",
+      ownerType: "application",
+      ownerId: "catalogue",
+      subjectType: "user",
+      subjectId: "guest",
+      providerUserId: "owner",
+      clientId: "client",
+      applicationId: seeded.appId,
+      requestId: "pooled-1",
+      promptTokens: null,
+      completionTokens: null,
+      totalTokens: null,
+      costUsd: "1.75",
+      usageSource: "provider",
+    });
+    const owner = await getUserActivity("owner", seeded.appId, "7d");
+    expect(owner.provided).toMatchObject({
+      calls: 1,
+      totalTokens: 0,
+      costUsd: "1.75",
+    });
+    expect(owner.provided.topResources[0]).toMatchObject({
+      uri: "gpu://team-a",
+      scheme: "gpu",
+      calls: 1,
+      costUsd: "1.75",
+    });
+    // The provided section never names the consumer.
+    expect(JSON.stringify(owner.provided)).not.toContain("guest");
+  });
+
   it("counts a resource registered elsewhere for its owner, and for the user only through the calling application", async () => {
     const seeded = await seed();
     const [catalogue] = await db

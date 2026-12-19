@@ -237,6 +237,7 @@ export async function organizationsRoutes(
       .select({
         id: organization.id,
         team: organization.team,
+        slug: organization.slug,
         domain: organization.domain,
         domainVerificationToken: organization.domainVerificationToken,
         domainVerifiedAt: organization.domainVerifiedAt,
@@ -249,6 +250,9 @@ export async function organizationsRoutes(
     const data = parsed.data;
     if (data.public !== undefined && !existing[0].team) {
       throw ERR.ORG_012("Only a team can be public");
+    }
+    if (data.slug && existing[0].team && data.slug !== existing[0].slug) {
+      throw ERR.ORG_003("A team slug is immutable");
     }
     if (data.slug) {
       const conflict = await db

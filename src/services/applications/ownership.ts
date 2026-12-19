@@ -190,6 +190,9 @@ export async function listAccessibleApplications(
 export async function findApplicationByClientId(
   clientId: string,
 ): Promise<typeof applications.$inferSelect> {
+  // MCP callers serialize `app.slug` as the client id, so this lookup keeps
+  // the slug invariant: linked clients whose application has a different slug
+  // are not resolvable here.
   const [app] = await db
     .select()
     .from(applications)

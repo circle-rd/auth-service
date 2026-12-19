@@ -16,6 +16,8 @@ export const REVERSE_AGENT_SCOPES = [
   "profile",
   "offline_access",
   "tunnel:serve",
+  // A machine enrolled as a GPU node asks for this instead of tunnel:serve.
+  "gpu:serve",
 ] as const;
 
 const REVERSE_AGENT_NAME = "Reverse Agent";

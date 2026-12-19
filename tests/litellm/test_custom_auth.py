@@ -168,7 +168,6 @@ class EntitlementIdentity(unittest.TestCase):
                     owner_type="application",
                 ),
             ),
-            routing={"raiversed/efficient": "claude-x"},
             decision_id="decision-1",
             subject_id="user-1",
             client_id="acme",
@@ -178,7 +177,6 @@ class EntitlementIdentity(unittest.TestCase):
             entitlements,
         )
         self.assertEqual(identity.models, ["gpt-x", "claude-x"])
-        self.assertEqual(identity.aliases, {"raiversed/efficient": "claude-x"})
         self.assertEqual(identity.metadata["preferredUsername"], "alice")
         self.assertIsNone(identity.team_id)
         permission = identity.object_permission

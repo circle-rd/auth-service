@@ -253,6 +253,37 @@ describe("JWKS response headers", () => {
   });
 });
 
+describe("auth endpoint CORS expose headers", () => {
+  let app: Awaited<ReturnType<typeof buildServer>>;
+  const ORIGIN = "https://relay.example.com";
+
+  beforeAll(async () => {
+    const { addCorsOrigin } = await import("./runtime-config.js");
+    addCorsOrigin(`${ORIGIN}/callback`);
+    app = await buildServer();
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("exposes WWW-Authenticate to a registered origin", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/api/auth/jwks",
+      headers: { origin: ORIGIN },
+    });
+
+    // Cross-origin browser clients must be able to read the 401 challenge
+    // the OAuth provider emits on its endpoints.
+    expect(res.headers["access-control-allow-origin"]).toBe(ORIGIN);
+    expect(res.headers["access-control-expose-headers"]).toContain(
+      "WWW-Authenticate",
+    );
+  });
+});
+
 describe("response compression", () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   const DOCUMENT_PATH = "/.well-known/openid-configuration";

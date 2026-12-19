@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   exportGatewayConfig,
+  formatGatewayImportPlan,
   importGatewayConfig,
+  planAccessGroupImport,
+  planGatewayImport,
   planModelImport,
   toExportModel,
 } from "./litellm-config-lib.js";
@@ -77,6 +80,17 @@ describe("planModelImport", () => {
   });
 });
 
+describe("planAccessGroupImport", () => {
+  it("classifies a group as update when deployed, create otherwise", () => {
+    const actions = planAccessGroupImport(
+      [{ access_group_name: "app:free", access_group_id: "g1" }],
+      [{ access_group_name: "app:free" }, { access_group_name: "app:premium" }],
+    );
+    expect(actions.map((action) => action.kind)).toEqual(["update", "create"]);
+    expect(actions[0]).toMatchObject({ id: "g1" });
+  });
+});
+
 interface Call {
   method: string;
   path: string;
@@ -102,6 +116,58 @@ function stubGateway(responses: Array<{ status: number; json: unknown }>) {
 }
 
 const client = { base: "http://gw:4000", masterKey: "sk-master" };
+
+describe("planGatewayImport", () => {
+  it("plans model and access-group changes without writing", async () => {
+    const calls = stubGateway([
+      {
+        status: 200,
+        json: {
+          data: [
+            {
+              model_name: "gpt",
+              litellm_params: {},
+              model_info: { id: "abc" },
+            },
+          ],
+        },
+      },
+      {
+        status: 200,
+        json: [{ access_group_id: "g1", access_group_name: "app:free" }],
+      },
+    ]);
+    const plan = await planGatewayImport(client, {
+      models: [
+        { model_name: "gpt", litellm_params: {} },
+        { model_name: "claude", litellm_params: {} },
+      ],
+      access_groups: [
+        { access_group_name: "app:free" },
+        { access_group_name: "app:premium" },
+      ],
+    });
+    expect(plan.models.map((action) => action.kind)).toEqual([
+      "update",
+      "create",
+    ]);
+    expect(plan.accessGroups.map((action) => action.kind)).toEqual([
+      "update",
+      "create",
+    ]);
+    expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      "GET /model/info",
+      "GET /v1/access_group",
+    ]);
+    const formatted = formatGatewayImportPlan(plan);
+    expect(formatted).toContain("1 model(s) to create, 1 to update");
+    expect(formatted).toContain("1 access group(s) to create, 1 to update");
+    expect(formatted).toContain("  + model claude");
+    expect(formatted).toContain("  ~ model gpt");
+    expect(formatted).toContain("  + group app:premium");
+    expect(formatted).toContain("  ~ group app:free");
+  });
+});
 
 describe("exportGatewayConfig", () => {
   it("reads models and access groups, stripping the group id", async () => {

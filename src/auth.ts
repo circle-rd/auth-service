@@ -22,13 +22,14 @@ import {
 import { db } from "./db/index.js";
 import * as customSchema from "./db/schema.js";
 import * as authSchema from "./db/auth-schema.js";
-import { applications, userApplications } from "./db/schema.js";
+import { userApplications } from "./db/schema.js";
 import { and, eq } from "drizzle-orm";
 import { config } from "./config.js";
 import { trustedOrigins } from "./runtime-config.js";
 import { logger } from "./logger.js";
+import { loadApplicationForClient } from "./services/client-application.js";
 import {
-  userHasAppAccessBySlug,
+  userHasAppAccess,
   assignDefaultRoleIfNeeded,
 } from "./services/claims.js";
 import { getCompatUserClaims } from "./compat/claims.js";
@@ -221,12 +222,8 @@ async function getApplicationMetadataClaims(
   clientId: string | undefined,
 ): Promise<Record<string, unknown>> {
   if (!clientId) return {};
-  const [row] = await db
-    .select({ metadata: applications.metadata })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
-  const meta = (row?.metadata ?? {}) as Record<string, unknown>;
+  const application = await loadApplicationForClient(clientId);
+  const meta = (application?.metadata ?? {}) as Record<string, unknown>;
   const attrs: Record<string, string> = {};
   for (const [k, v] of Object.entries(meta)) {
     if (RESERVED_JWT_CLAIMS.has(k)) continue;
@@ -249,12 +246,8 @@ async function assertApplicationActive(
       message: "Token requested by an unregistered OAuth client",
     });
   }
-  const [app] = await db
-    .select({ isActive: applications.isActive })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
-  if (!app || !app.isActive) {
+  const app = await loadApplicationForClient(clientId);
+  if (!app?.isActive) {
     throw new APIError("FORBIDDEN", {
       message: "Application not found or disabled",
     });
@@ -298,18 +291,7 @@ async function enforceApplicationAccessGuard(
   }
 
   // Single query: resolve app + the flags needed for the access decision.
-  const [app] = await db
-    .select({
-      id: applications.id,
-      isActive: applications.isActive,
-      isPublic: applications.isPublic,
-      allowRegister: applications.allowRegister,
-      isMfaRequired: applications.isMfaRequired,
-      enabledSocialProviders: applications.enabledSocialProviders,
-    })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
+  const app = await loadApplicationForClient(clientId);
 
   if (!app || !app.isActive) {
     throw new APIError("FORBIDDEN", {
@@ -317,7 +299,7 @@ async function enforceApplicationAccessGuard(
     });
   }
 
-  const hasAccess = await userHasAppAccessBySlug(user.id, clientId);
+  const hasAccess = await userHasAppAccess(user.id, app.id);
   if (!hasAccess) {
     // Distinguish "never had access" from "explicitly revoked" (isActive: false).
     // A revoked row must not be re-activated by auto-provisioning.
@@ -1010,6 +992,24 @@ export const auth = betterAuth({
       // routes calling `auth.api.*`). One announcement per completed write; the
       // organization, its members and its invitations are the same admin screen.
       organizationHooks: {
+        // A team slug is a GPU pool identifier (`gpu://<slug>`); changing it
+        // would orphan the declared resource, so it is immutable once created.
+        beforeUpdateOrganization: async ({ organization: patch, member }) => {
+          if (patch.slug === undefined) return;
+          const [current] = await db
+            .select({
+              team: authSchema.organization.team,
+              slug: authSchema.organization.slug,
+            })
+            .from(authSchema.organization)
+            .where(eq(authSchema.organization.id, member.organizationId))
+            .limit(1);
+          if (current?.team && patch.slug !== current.slug) {
+            throw new APIError("FORBIDDEN", {
+              message: "A team slug is immutable",
+            });
+          }
+        },
         afterCreateOrganization: async ({ organization }) =>
           publishEvent("organization.changed", [
             ADMIN_ROOM,
@@ -1171,6 +1171,20 @@ export const auth = betterAuth({
           string | undefined;
         return role === "admin" || role === "superadmin";
       },
+      // Public SDK clients authenticate with `none` at the token endpoint, so
+      // discovery must advertise it (RFC 8414); clients that follow it would
+      // otherwise conclude public clients are unsupported.
+      advertisedMetadata: {
+        token_endpoint_auth_methods_supported: [
+          "client_secret_basic",
+          "client_secret_post",
+          "private_key_jwt",
+          "none",
+        ],
+      },
+      // Tolerate a few seconds of clock skew on private_key_jwt client
+      // assertions (nbf/exp/iat); strict zero-skew rejects healthy clients.
+      assertionClockTolerance: 30,
       // Protected OAuth resources (RFC 8707 audiences) live in the
       // `oauth_resource` table, synced from applications.url by
       // services/oauth-resources.ts, and linked to their client via
@@ -1183,7 +1197,7 @@ export const auth = betterAuth({
       //   - auto-provisions a userApplications row for new users on public apps
       //     or apps with allowRegister=true (their first token exchange)
       customIdTokenClaims: async ({ user, scopes, metadata }) => {
-        // metadata.clientId is stored in oauthClient.metadata and equals applications.slug
+        // The application behind the client: linked client, falling back to the slug.
         const clientId = (metadata as Record<string, unknown> | undefined)
           ?.clientId as string | undefined;
         // Shared authorization guard — also invoked in customAccessTokenClaims
@@ -1331,11 +1345,7 @@ export const auth = betterAuth({
         // not surface request headers, so ipAddress / userAgent stay null;
         // they remain available on the parent session row when needed.
         if (clientId) {
-          const [appRow] = await db
-            .select({ id: applications.id })
-            .from(applications)
-            .where(eq(applications.slug, clientId))
-            .limit(1);
+          const appRow = await loadApplicationForClient(clientId);
           if (appRow) {
             try {
               await recordLogin({ userId: user.id, applicationId: appRow.id });

@@ -5,6 +5,7 @@ import { gatewayObjects } from "../../db/gateway-schema.js";
 import { resources } from "../../db/resource-schema.js";
 import { applications, userApplications } from "../../db/schema.js";
 import { logger } from "../../logger.js";
+import { listAutoShareApplicationSlugs } from "./auto-share.js";
 import { CATALOGUE_SLUG } from "./catalogue-app.js";
 import { validateRelayDeclaration } from "./gateway-declaration.js";
 import { createResourceGrant } from "./grants.js";
@@ -74,17 +75,7 @@ async function ownersByUsername(
 
 /** Applications that take every newly declared relay model, read-only. */
 async function listAutoShareSlugs(): Promise<string[]> {
-  const rows = await db
-    .select({ slug: applications.slug })
-    .from(applications)
-    .where(
-      and(
-        eq(applications.autoShareRelayModels, true),
-        eq(applications.resourceSharingEnabled, true),
-        eq(applications.isActive, true),
-      ),
-    );
-  return rows.map((row) => row.slug);
+  return listAutoShareApplicationSlugs();
 }
 
 /**

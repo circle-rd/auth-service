@@ -7,6 +7,7 @@ export const RESOURCE_ADAPTERS = [
   "http",
   "file",
   "external",
+  "gpu",
 ] as const;
 export type ResourceAdapter = (typeof RESOURCE_ADAPTERS)[number];
 

@@ -742,7 +742,7 @@ CREATE TABLE "resource_schemes" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "resource_schemes_format_check" CHECK ("resource_schemes"."scheme" ~ '^[a-z][a-z0-9]{0,49}$'),
 	CONSTRAINT "resource_schemes_source_check" CHECK ("resource_schemes"."source" IN ('builtin', 'application')),
-	CONSTRAINT "resource_schemes_adapter_check" CHECK ("resource_schemes"."adapter" IN ('litellm', 'ssh', 'http', 'file', 'external')),
+	CONSTRAINT "resource_schemes_adapter_check" CHECK ("resource_schemes"."adapter" IN ('litellm', 'ssh', 'http', 'file', 'external', 'gpu')),
 	CONSTRAINT "resource_schemes_owner_check" CHECK (("resource_schemes"."owner_type" = 'platform' AND "resource_schemes"."owner_id" IS NULL)
         OR ("resource_schemes"."owner_type" = 'application' AND "resource_schemes"."owner_id" IS NOT NULL)),
 	CONSTRAINT "resource_schemes_status_check" CHECK ("resource_schemes"."status" IN ('active', 'disabled')),
@@ -759,6 +759,7 @@ CREATE TABLE "resource_usage_records" (
 	"owner_id" text NOT NULL,
 	"subject_type" text,
 	"subject_id" text,
+	"provider_user_id" text,
 	"client_id" text NOT NULL,
 	"application_id" uuid,
 	"gateway_key_id" uuid,
@@ -769,6 +770,7 @@ CREATE TABLE "resource_usage_records" (
 	"cost_usd" numeric,
 	"usage_source" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "resource_usage_records_provider_scheme_check" CHECK ("resource_usage_records"."provider_user_id" IS NULL OR "resource_usage_records"."scheme" = 'gpu'),
 	CONSTRAINT "resource_usage_records_source_check" CHECK ("resource_usage_records"."usage_source" IN ('provider', 'unsupported')),
 	CONSTRAINT "resource_usage_records_tokens_check" CHECK (("resource_usage_records"."prompt_tokens" IS NULL OR "resource_usage_records"."prompt_tokens" >= 0)
         AND ("resource_usage_records"."completion_tokens" IS NULL OR "resource_usage_records"."completion_tokens" >= 0)
@@ -1101,6 +1103,7 @@ CREATE UNIQUE INDEX "resource_usage_records_event_idx" ON "resource_usage_record
 CREATE INDEX "resource_usage_records_owner_occurred_idx" ON "resource_usage_records" USING btree ("owner_type","owner_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "resource_usage_records_application_occurred_idx" ON "resource_usage_records" USING btree ("application_id","occurred_at");--> statement-breakpoint
 CREATE INDEX "resource_usage_records_subject_occurred_idx" ON "resource_usage_records" USING btree ("subject_id","occurred_at");--> statement-breakpoint
+CREATE INDEX "resource_usage_records_provider_occurred_idx" ON "resource_usage_records" USING btree ("provider_user_id","occurred_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "resource_webhook_deliveries_event_idx" ON "resource_webhook_deliveries" USING btree ("application_id","event_id");--> statement-breakpoint
 CREATE INDEX "resource_webhook_deliveries_pending_idx" ON "resource_webhook_deliveries" USING btree ("status","next_attempt_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "resources_uri_idx" ON "resources" USING btree ("uri");--> statement-breakpoint
@@ -1123,3 +1126,15 @@ CREATE INDEX "ssh_sessions_resource_idx" ON "ssh_sessions" USING btree ("resourc
 CREATE INDEX "ssh_sessions_subject_idx" ON "ssh_sessions" USING btree ("subject_id","started_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "ssh_share_details_meta_user_idx" ON "ssh_share_details" USING btree ("meta_user");--> statement-breakpoint
 CREATE INDEX "ssh_share_details_resource_idx" ON "ssh_share_details" USING btree ("resource_id");
+CREATE TABLE "team_member_bans" (
+	"organization_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"banned_by" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "team_member_bans_organization_id_user_id_pk" PRIMARY KEY("organization_id","user_id")
+);
+--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member_bans" ADD CONSTRAINT "team_member_bans_banned_by_user_id_fk" FOREIGN KEY ("banned_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "team_member_bans_user_idx" ON "team_member_bans" USING btree ("user_id");--> statement-breakpoint

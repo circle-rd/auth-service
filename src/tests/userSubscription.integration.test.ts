@@ -242,6 +242,54 @@ describe("userRoutes — GET /subscription", () => {
     expect(prices.find((p) => p.interval === "year")?.amount).toBe("9999");
   });
 
+  it("200 exposes the full price shape, metered fields included", async () => {
+    await seedUser();
+    const a = await seedApp();
+    const plan = await seedPlan(a.id, "metered");
+    await seedPrice(plan.id, "1500", "eur", "month", "price_monthly");
+    const [metered] = await db
+      .insert(subscriptionPlanPrices)
+      .values({
+        planId: plan.id,
+        name: "API calls",
+        amount: "2",
+        currency: "eur",
+        interval: "month",
+        billingType: "metered",
+        featureKey: "api.calls",
+        unit: "call",
+        usageLimit: 10000,
+      })
+      .returning();
+    await grantAccess("user-1", a.id, plan.id);
+    asUser();
+    const res = await app.inject({ method: "GET", url: "/subscription" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{
+      subscriptions: Array<{
+        plan: { prices: Array<Record<string, unknown>> } | null;
+      }>;
+    }>();
+    const prices = body.subscriptions[0]!.plan?.prices ?? [];
+    expect(prices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: metered!.id,
+          billingType: "metered",
+          featureKey: "api.calls",
+          unit: "call",
+          usageLimit: 10000,
+        }),
+        expect.objectContaining({
+          billingType: "fixed",
+          featureKey: null,
+          unit: null,
+          usageLimit: null,
+        }),
+      ]),
+    );
+  });
+
   it("200 prices array is empty when plan has no prices", async () => {
     await seedUser();
     const a = await seedApp();

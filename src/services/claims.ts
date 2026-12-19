@@ -1,6 +1,5 @@
 import { db } from "../db/index.js";
 import {
-  applications,
   appRoles,
   appPermissions,
   appRolePermissions,
@@ -10,6 +9,7 @@ import {
   userApplications,
 } from "../db/schema.js";
 import { and, eq, inArray } from "drizzle-orm";
+import { loadApplicationForClient } from "./client-application.js";
 
 interface UserClaims {
   roles?: string[];
@@ -46,11 +46,12 @@ interface UserClaims {
 
 /**
  * Build OIDC custom claims for a user in the context of a specific OAuth client.
- * The clientId maps to applications.slug.
+ * The application behind the client is resolved from the client (linked
+ * application, falling back to the slug).
  */
 export async function getUserClaims(
   userId: string,
-  applicationSlug: string | undefined,
+  clientId: string | undefined,
   scopes: string[],
   profile?: {
     email?: string | null;
@@ -123,7 +124,7 @@ export async function getUserClaims(
     }
   }
 
-  if (!applicationSlug) return claims;
+  if (!clientId) return claims;
 
   const needsRoles = scopes.includes("roles");
   const needsPermissions = scopes.includes("permissions");
@@ -131,12 +132,7 @@ export async function getUserClaims(
 
   if (!needsRoles && !needsPermissions && !needsFeatures) return claims;
 
-  // Resolve application by slug (slug = oauthClient.clientId)
-  const [app] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(eq(applications.slug, applicationSlug))
-    .limit(1);
+  const app = await loadApplicationForClient(clientId);
 
   if (!app) return claims;
 
@@ -250,24 +246,6 @@ export async function userHasAppAccess(
     .limit(1);
 
   return row !== undefined;
-}
-
-/**
- * Verify a user has active access to an application identified by its slug (OAuth clientId).
- * Used in the OAuth flow where only the clientId (= slug) is available.
- */
-export async function userHasAppAccessBySlug(
-  userId: string,
-  slug: string,
-): Promise<boolean> {
-  const [app] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(eq(applications.slug, slug))
-    .limit(1);
-
-  if (!app) return false;
-  return userHasAppAccess(userId, app.id);
 }
 
 /**

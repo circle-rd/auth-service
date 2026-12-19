@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { CreditCard } from '@lucide/vue';
+import { CreditCard, Trash2 } from '@lucide/vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
-import { createCardValidation, getSavedCard } from '@/api/wallet';
+import BaseModal from '@/components/ui/BaseModal.vue';
+import { createCardValidation, deleteSavedCard, getSavedCard } from '@/api/wallet';
 import { useToast } from '@/composables/useToast';
 import { useRealtimeEvents } from '@/composables/useRealtimeEvents';
 import type { SavedCardState } from '@/types/wallet';
+
+const props = defineProps<{
+  /** Render without the outer card chrome, for embedding inside another panel. */
+  embedded?: boolean;
+}>();
+
+const containerClass = computed(() =>
+  props.embedded
+    ? 'mt-5 border-t border-surface-800/40 pt-5'
+    : 'rounded-2xl bg-surface-900/60 border border-surface-700/40 p-4 sm:p-6',
+);
 
 const { t } = useI18n();
 const toast = useToast();
@@ -14,6 +26,8 @@ const toast = useToast();
 const state = ref<SavedCardState | null>(null);
 const loadFailed = ref(false);
 const redirecting = ref(false);
+const showRemoveConfirm = ref(false);
+const removing = ref(false);
 
 const BRAND_LABELS: Record<string, string> = {
   visa: 'VISA',
@@ -57,6 +71,21 @@ async function startValidation(): Promise<void> {
   }
 }
 
+async function confirmRemove(): Promise<void> {
+  removing.value = true;
+  try {
+    await deleteSavedCard();
+    toast.success(t('wallet.card.removed'));
+    showRemoveConfirm.value = false;
+    if (state.value) state.value = { ...state.value, card: null };
+    await load();
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : t('wallet.card.removeError'));
+  } finally {
+    removing.value = false;
+  }
+}
+
 // The card is saved by the webhook after the Stripe redirect: re-read on the wallet signal.
 const events = useRealtimeEvents({ 'wallet.changed': () => void load() }, { onResync: () => void load() });
 
@@ -67,7 +96,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="rounded-2xl bg-surface-900/60 border border-surface-700/40 p-4 sm:p-6" data-testid="wallet-card">
+  <div :class="containerClass" data-testid="wallet-card">
     <h3 class="text-xs font-semibold text-surface-400 uppercase tracking-wide mb-4">{{ t('wallet.card.title') }}</h3>
 
     <template v-if="state?.card">
@@ -81,9 +110,14 @@ onUnmounted(() => {
         </div>
       </div>
       <p class="mt-3 text-xs text-surface-500">{{ t('wallet.card.replaceHint') }}</p>
-      <BaseButton variant="outline" size="sm" class="mt-4" :loading="redirecting" @click="startValidation">
-        {{ t('wallet.card.replace') }}
-      </BaseButton>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <BaseButton variant="outline" size="sm" :loading="redirecting" @click="startValidation">
+          {{ t('wallet.card.replace') }}
+        </BaseButton>
+        <BaseButton variant="danger-outline" size="sm" @click="showRemoveConfirm = true">
+          <Trash2 class="w-3.5 h-3.5" /> {{ t('wallet.card.remove') }}
+        </BaseButton>
+      </div>
     </template>
 
     <template v-else-if="state?.available">
@@ -103,5 +137,15 @@ onUnmounted(() => {
 
     <p v-else-if="loadFailed" class="text-sm text-red-300">{{ t('wallet.card.loadError') }}</p>
     <div v-else class="h-16 bg-gradient-to-r from-surface-800 via-surface-700 to-surface-800 bg-[length:200%_100%] animate-shimmer rounded-xl" />
+
+    <BaseModal :open="showRemoveConfirm" :title="t('wallet.card.removeConfirmTitle')" @close="showRemoveConfirm = false">
+      <p class="text-sm text-surface-300">{{ t('wallet.card.removeConfirmBody') }}</p>
+      <template #footer>
+        <BaseButton variant="ghost" @click="showRemoveConfirm = false">{{ t('common.cancel') }}</BaseButton>
+        <BaseButton variant="danger" :loading="removing" @click="confirmRemove">
+          {{ t('wallet.card.removeConfirm') }}
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>

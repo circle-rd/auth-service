@@ -3,7 +3,9 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   AuthAdminClient,
+  RELAY_SCOPES,
   TwoFactorRequiredError,
+  WALLET_SCOPES,
   isSetupComplete,
   createPkcePair,
   decodeJwtClaims,
@@ -16,6 +18,19 @@ import {
   ssoGatewayEnv,
   upsertEnvValue,
 } from "./litellm-lib.js";
+
+describe("relay scopes", () => {
+  it("requests resource validation, usage ingestion and wallet debit", () => {
+    expect(RELAY_SCOPES).toContain("resources:validate");
+    expect(RELAY_SCOPES).toContain("resources:usage:write");
+    expect(RELAY_SCOPES).toContain("wallet:debit");
+  });
+
+  it("does not request wallet read", () => {
+    expect(RELAY_SCOPES).not.toContain("wallet:read");
+    expect(WALLET_SCOPES).toContain("wallet:read");
+  });
+});
 
 describe("upsertEnvValue", () => {
   it("appends a missing key on its own line", () => {

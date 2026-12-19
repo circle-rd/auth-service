@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { applications } from "../../db/schema.js";
 import { ERR } from "../../errors.js";
+import { loadApplicationForClient } from "../client-application.js";
 
 /** The origins an application may send a payer back to: its URL and callbacks. */
 function registeredOrigins(app: {
@@ -52,15 +53,19 @@ export async function resolveReturnTo(
   by: { slug: string } | { id: string },
   raw: string,
 ): Promise<string> {
-  const [app] = await db
-    .select({ url: applications.url, redirectUris: applications.redirectUris })
-    .from(applications)
-    .where(
-      "slug" in by
-        ? eq(applications.slug, by.slug)
-        : eq(applications.id, by.id),
-    )
-    .limit(1);
+  const app =
+    "slug" in by
+      ? await loadApplicationForClient(by.slug)
+      : (
+          await db
+            .select({
+              url: applications.url,
+              redirectUris: applications.redirectUris,
+            })
+            .from(applications)
+            .where(eq(applications.id, by.id))
+            .limit(1)
+        )[0];
   if (!app) throw ERR.APP_002();
   return parseReturnTo(raw, app);
 }

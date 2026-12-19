@@ -20,7 +20,7 @@ import {
   user as userTable,
 } from "../db/auth-schema.js";
 import { isUniqueViolation } from "../db/pg-errors.js";
-import { teamInvitationTokens } from "../db/schema.js";
+import { teamInvitationTokens, teamMemberBans } from "../db/schema.js";
 import { ERR } from "../errors.js";
 import { ADMIN_ROOM, orgRoom, publishEvent, userRoom } from "./event-bus.js";
 import { deleteGrantsNamingSubject } from "./resources/resource-deletion.js";
@@ -236,50 +236,55 @@ export async function joinTeam(
   token: string,
 ): Promise<TeamView> {
   const now = new Date();
-  const [target] = await db
-    .select({
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-      logo: organization.logo,
-      public: organization.isPublic,
-      createdAt: organization.createdAt,
-    })
-    .from(teamInvitationTokens)
-    .innerJoin(
-      organization,
-      eq(organization.id, teamInvitationTokens.organizationId),
-    )
-    .where(
-      and(
-        eq(teamInvitationTokens.tokenHash, hashInvitationToken(token)),
-        isNull(teamInvitationTokens.revokedAt),
-        gt(teamInvitationTokens.expiresAt, now),
-        eq(organization.team, true),
-      ),
-    )
-    .limit(1);
-  if (!target) throw ERR.ORG_014();
+  const joined = await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: organization.logo,
+        public: organization.isPublic,
+        createdAt: organization.createdAt,
+      })
+      .from(teamInvitationTokens)
+      .innerJoin(
+        organization,
+        eq(organization.id, teamInvitationTokens.organizationId),
+      )
+      .where(
+        and(
+          eq(teamInvitationTokens.tokenHash, hashInvitationToken(token)),
+          isNull(teamInvitationTokens.revokedAt),
+          gt(teamInvitationTokens.expiresAt, now),
+          eq(organization.team, true),
+        ),
+      )
+      .limit(1)
+      .for("update", { of: [organization] });
+    if (!target) throw ERR.ORG_014();
+    if (await isTeamBanned(tx, target.id, userId)) throw ERR.ORG_018();
 
-  const inserted = await db
-    .insert(member)
-    .values({
-      id: generateId(),
-      organizationId: target.id,
-      userId,
-      role: "member",
-      createdAt: now,
-    })
-    .onConflictDoNothing({ target: [member.organizationId, member.userId] })
-    .returning({ id: member.id });
-  if (inserted.length === 0) throw ERR.ORG_005();
+    const inserted = await tx
+      .insert(member)
+      .values({
+        id: generateId(),
+        organizationId: target.id,
+        userId,
+        role: "member",
+        createdAt: now,
+      })
+      .onConflictDoNothing({ target: [member.organizationId, member.userId] })
+      .returning({ id: member.id });
+    if (inserted.length === 0) throw ERR.ORG_005();
+    return target;
+  });
 
   publishEvent("organization.changed", [
     ADMIN_ROOM,
-    orgRoom(target.id),
+    orgRoom(joined.id),
     userRoom(userId),
   ]);
-  return { ...target, role: "member", team: true };
+  return { ...joined, role: "member", team: true };
 }
 
 /**
@@ -308,6 +313,7 @@ export async function joinPublicTeam(
     if (!target) throw ERR.ORG_001();
     if (!target.team) throw ERR.ORG_012();
     if (!target.public) throw ERR.ORG_015();
+    if (await isTeamBanned(tx, target.id, userId)) throw ERR.ORG_018();
 
     const inserted = await tx
       .insert(member)
@@ -651,18 +657,51 @@ export async function revokeInvitationToken(
   });
 }
 
+async function isTeamBanned(
+  executor: typeof db | DbTransaction,
+  organizationId: string,
+  userId: string,
+): Promise<boolean> {
+  const [ban] = await executor
+    .select({ userId: teamMemberBans.userId })
+    .from(teamMemberBans)
+    .where(
+      and(
+        eq(teamMemberBans.organizationId, organizationId),
+        eq(teamMemberBans.userId, userId),
+      ),
+    )
+    .limit(1);
+  return ban !== undefined;
+}
+
 export interface TeamMemberView {
+  id: string;
   username: string | null;
   displayName: string;
   role: "owner" | "admin" | "member";
   joinedAt: Date;
 }
 
-/** Members of a team, visible to every member. Never returns an e-mail or a user id. */
-export async function listTeamMembers(
+export interface TeamMembersPage {
+  members: TeamMemberView[];
+  total: number;
+}
+
+export interface ListTeamMembersOptions {
+  query?: string;
+  limit: number;
+  offset: number;
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+async function requireTeamMembership(
   userId: string,
   organizationId: string,
-): Promise<TeamMemberView[]> {
+): Promise<void> {
   const [team] = await db
     .select({ team: organization.team })
     .from(organization)
@@ -678,9 +717,37 @@ export async function listTeamMembers(
     )
     .limit(1);
   if (!membership) throw ERR.ORG_004();
+}
+
+/** Members of a team, visible to every member. Never returns an e-mail or an account id. */
+export async function listTeamMembers(
+  userId: string,
+  organizationId: string,
+  options: ListTeamMembersOptions,
+): Promise<TeamMembersPage> {
+  await requireTeamMembership(userId, organizationId);
+
+  const query = options.query?.trim() ?? "";
+  const filter =
+    query === ""
+      ? eq(member.organizationId, organizationId)
+      : and(
+          eq(member.organizationId, organizationId),
+          or(
+            ilike(userTable.name, `%${escapeLikePattern(query)}%`),
+            ilike(userTable.username, `%${escapeLikePattern(query)}%`),
+          ),
+        );
+
+  const [total] = await db
+    .select({ total: count() })
+    .from(member)
+    .innerJoin(userTable, eq(userTable.id, member.userId))
+    .where(filter);
 
   const rows = await db
     .select({
+      id: member.id,
       username: userTable.username,
       displayName: userTable.name,
       role: member.role,
@@ -688,15 +755,98 @@ export async function listTeamMembers(
     })
     .from(member)
     .innerJoin(userTable, eq(userTable.id, member.userId))
-    .where(eq(member.organizationId, organizationId))
-    .orderBy(asc(member.createdAt))
-    .limit(1000);
+    .where(filter)
+    .orderBy(asc(member.createdAt), asc(member.id))
+    .limit(options.limit)
+    .offset(options.offset);
 
-  return rows.map((row) => ({
-    ...row,
-    role:
-      row.role === "owner" || row.role === "admin"
-        ? row.role
-        : ("member" as const),
-  }));
+  return {
+    members: rows.map((row) => ({
+      ...row,
+      role:
+        row.role === "owner" || row.role === "admin"
+          ? row.role
+          : ("member" as const),
+    })),
+    total: total?.total ?? 0,
+  };
+}
+
+/**
+ * Bans a member from a team: the membership is removed and the account may not
+ * rejoin (invitation token or public join) until the ban row is removed. Only
+ * owners and admins may ban; an owner cannot be banned, and an admin cannot
+ * ban another admin.
+ */
+export async function banTeamMember(
+  actorId: string,
+  organizationId: string,
+  memberId: string,
+): Promise<void> {
+  const bannedUserId = await db.transaction(async (tx) => {
+    const [team] = await tx
+      .select({ team: organization.team })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .for("update");
+    if (!team) throw ERR.ORG_001();
+    if (!team.team) throw ERR.ORG_012();
+
+    const [actor] = await tx
+      .select({ role: member.role })
+      .from(member)
+      .where(
+        and(
+          eq(member.organizationId, organizationId),
+          eq(member.userId, actorId),
+        ),
+      )
+      .limit(1);
+    if (
+      actor === undefined ||
+      (actor.role !== "owner" && actor.role !== "admin")
+    ) {
+      throw ERR.ORG_017("Only a team owner or admin can ban a member");
+    }
+
+    const [target] = await tx
+      .select({ id: member.id, userId: member.userId, role: member.role })
+      .from(member)
+      .where(
+        and(eq(member.organizationId, organizationId), eq(member.id, memberId)),
+      )
+      .limit(1)
+      .for("update");
+    if (!target) throw ERR.ORG_004();
+    if (target.role === "owner") {
+      throw ERR.ORG_017("The owner of a team cannot be banned");
+    }
+    if (actor.role === "admin" && target.role === "admin") {
+      throw ERR.ORG_017("An admin cannot ban another admin");
+    }
+    if (target.userId === actorId) {
+      throw ERR.ORG_017("You cannot ban yourself");
+    }
+
+    await tx.delete(member).where(eq(member.id, target.id));
+    await tx
+      .insert(teamMemberBans)
+      .values({
+        organizationId,
+        userId: target.userId,
+        bannedBy: actorId,
+        createdAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: [teamMemberBans.organizationId, teamMemberBans.userId],
+      });
+
+    return target.userId;
+  });
+  publishEvent("organization.changed", [
+    ADMIN_ROOM,
+    orgRoom(organizationId),
+    userRoom(bannedUserId),
+    userRoom(actorId),
+  ]);
 }

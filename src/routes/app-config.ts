@@ -1,10 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { db } from "../db/index.js";
-import { applications } from "../db/schema.js";
-import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { ERR } from "../errors.js";
 import { isMailConfigured } from "../services/mail/index.js";
+import { loadApplicationForClient } from "../services/client-application.js";
 
 // Only providers actually registered with BetterAuth are advertised. Config and
 // the admin diagnostics still know about other providers, but offering a button
@@ -70,18 +68,7 @@ export async function appConfigRoutes(fastify: FastifyInstance): Promise<void> {
         });
       }
 
-      const [app] = await db
-        .select({
-          allowRegister: applications.allowRegister,
-          enabledSocialProviders: applications.enabledSocialProviders,
-          billingMode: applications.billingMode,
-          demoMode: applications.demoMode,
-          name: applications.name,
-          icon: applications.icon,
-        })
-        .from(applications)
-        .where(eq(applications.slug, clientId))
-        .limit(1);
+      const app = await loadApplicationForClient(clientId);
 
       if (!app) throw ERR.APP_002();
 

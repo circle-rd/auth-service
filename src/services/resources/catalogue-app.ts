@@ -1,18 +1,47 @@
 import { eq } from "drizzle-orm";
 import { config } from "../../config.js";
+import { ERR } from "../../errors.js";
 import { db } from "../../db/index.js";
-import { applications } from "../../db/schema.js";
+import { applications, userApplications } from "../../db/schema.js";
 import { logger } from "../../logger.js";
 import { enableSchemeForApplication } from "./scheme-service.js";
 
 /**
- * Owner application of the resources auto-declared from the gateway. It has no
- * OAuth client, no secret and no code: every resource must belong to an
- * application, and this one is the authorization boundary for relay models.
+ * Owner application of the resources auto-declared from the gateway and the
+ * relay. It has no OAuth client, no secret and no code: every resource must
+ * belong to an application, and this one is the authorization boundary for
+ * relay models and GPU pools.
  */
 export const CATALOGUE_SLUG = "catalogue";
 const CATALOGUE_NAME = "Catalogue";
-const CATALOGUE_SCHEMES = ["llm", "agent", "mcp"] as const;
+const CATALOGUE_SCHEMES = ["llm", "agent", "mcp", "gpu"] as const;
+
+/**
+ * Make the user an active member of the catalogue application so they may own
+ * resources there. Idempotent.
+ */
+export async function ensureCatalogueMember(userId: string): Promise<string> {
+  const catalogueId = await findCatalogueApplicationId();
+  if (!catalogueId) throw ERR.RES_004();
+  await db
+    .insert(userApplications)
+    .values({ userId, applicationId: catalogueId, isActive: true })
+    .onConflictDoUpdate({
+      target: [userApplications.userId, userApplications.applicationId],
+      set: { isActive: true },
+    });
+  return catalogueId;
+}
+
+/** The catalogue application id, or null before bootstrap created it. */
+export async function findCatalogueApplicationId(): Promise<string | null> {
+  const [row] = await db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.slug, CATALOGUE_SLUG))
+    .limit(1);
+  return row?.id ?? null;
+}
 
 export async function ensureCatalogueApplication(): Promise<void> {
   const [existing] = await db
@@ -28,7 +57,8 @@ export async function ensureCatalogueApplication(): Promise<void> {
   }
   const values = {
     name: CATALOGUE_NAME,
-    description: "Owner of the resources declared from the LLM gateway",
+    description:
+      "Owner of the resources declared from the LLM gateway and the relay",
     isActive: true,
     isSystem: true,
     isInternal: true,

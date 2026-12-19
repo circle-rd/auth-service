@@ -53,7 +53,7 @@ def body(
     client="acme",
     ttl=60,
     key_id=None,
-    routing=None,
+    gateway_facts=None,
 ):
     expires = datetime.fromtimestamp(NOW + ttl, tz=timezone.utc).isoformat()
     payload = {
@@ -80,8 +80,8 @@ def body(
     }
     if key_id is not None:
         payload["keyId"] = key_id
-    if routing is not None:
-        payload["routing"] = routing
+    if gateway_facts is not None:
+        payload["gatewayFacts"] = gateway_facts
     return payload
 
 
@@ -193,33 +193,17 @@ class Resolver(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(entitlements.EntitlementsUnavailable):
             await resolver.resolve("token-a", "user-1", "acme")
 
-    async def test_meta_model_aliases_are_parsed(self) -> None:
+    async def test_gateway_facts_are_parsed_per_model(self) -> None:
+        facts = {"mode": "chat", "tags": ["text"], "pricing": None}
         resolver, _ = self.resolver(
-            [
-                FakeResponse(
-                    200,
-                    body(
-                        routing={
-                            "raiversed/efficient": "gpt-x",
-                            "raiversed/frontier": None,
-                        }
-                    ),
-                )
-            ]
+            [FakeResponse(200, body(gateway_facts={"gpt-x": facts}))]
         )
         resolved = await resolver.resolve("token-a", "user-1", "acme")
-        self.assertEqual(resolved.routing, {"raiversed/efficient": "gpt-x"})
+        self.assertEqual(resolved.gateway_facts, {"gpt-x": facts})
 
-    async def test_an_unknown_meta_model_is_refused(self) -> None:
+    async def test_a_malformed_gateway_facts_block_is_refused(self) -> None:
         resolver, _ = self.resolver(
-            [FakeResponse(200, body(routing={"raiversed/unknown": "gpt-x"}))]
-        )
-        with self.assertRaises(entitlements.EntitlementsUnavailable):
-            await resolver.resolve("token-a", "user-1", "acme")
-
-    async def test_a_non_string_meta_target_is_refused(self) -> None:
-        resolver, _ = self.resolver(
-            [FakeResponse(200, body(routing={"raiversed/free": 1}))]
+            [FakeResponse(200, body(gateway_facts={"gpt-x": "not-a-mapping"}))]
         )
         with self.assertRaises(entitlements.EntitlementsUnavailable):
             await resolver.resolve("token-a", "user-1", "acme")

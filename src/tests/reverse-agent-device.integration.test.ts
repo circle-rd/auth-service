@@ -92,13 +92,13 @@ async function enrolledUser(): Promise<{
   return { cookie, userId: row.id };
 }
 
-async function requestDeviceCode() {
+async function requestDeviceCode(scope = "tunnel:serve") {
   const res = await handle.app.inject({
     method: "POST",
     url: "/api/auth/device/code",
     ...form({
       client_id: CLIENT_ID,
-      scope: "openid profile offline_access tunnel:serve",
+      scope: `openid profile offline_access ${scope}`,
       resource: RELAY_URL,
     }),
   });
@@ -162,6 +162,15 @@ function decode(token: string) {
 }
 
 describe("reverse-agent OAuth device grant", () => {
+  it("grants the GPU node scope", async () => {
+    const { cookie } = await enrolledUser();
+    const grant = await requestDeviceCode("gpu:serve");
+    await approve(cookie, grant.user_code);
+    const res = await exchange(grant.device_code);
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ scope: string }>().scope).toContain("gpu:serve");
+  });
+
   it("issues an EdDSA JWT bound to the relay with the required claims", async () => {
     const { cookie } = await enrolledUser();
     const grant = await requestDeviceCode();
@@ -201,11 +210,18 @@ describe("reverse-agent OAuth device grant", () => {
       jwks_uri: string;
       token_endpoint: string;
       device_authorization_endpoint: string;
+      token_endpoint_auth_methods_supported: string[];
     }>();
     expect(meta.issuer).toBe("http://localhost:3001");
     expect(meta.token_endpoint).toContain("/oauth2/token");
     expect(meta.device_authorization_endpoint).toContain("/device/code");
     expect(meta.jwks_uri).toContain("/jwks");
+    expect(meta.token_endpoint_auth_methods_supported).toEqual([
+      "client_secret_basic",
+      "client_secret_post",
+      "private_key_jwt",
+      "none",
+    ]);
   });
 
   it("rotates the refresh token and refuses replay", async () => {

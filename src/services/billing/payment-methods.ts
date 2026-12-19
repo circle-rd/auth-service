@@ -4,9 +4,11 @@ import { billingCustomers, billingPaymentMethods } from "../../db/schema.js";
 import type Stripe from "stripe";
 import { config } from "../../config.js";
 import { ERR } from "../../errors.js";
+import { logger } from "../../logger.js";
 import { stripe } from "../stripe.js";
 import { stripeIdOf } from "../stripe-ids.js";
 import type { OwnerType } from "../owners.js";
+import { disableAutoTopupForPaymentMethod } from "../wallet/auto-topup.js";
 import { notifyWalletChanged } from "../wallet/events.js";
 import { getOrCreateBillingCustomer } from "./customers.js";
 import { withQueryParam } from "./return-to.js";
@@ -156,6 +158,53 @@ export async function saveCustomerCard(
     invoice_settings: { default_payment_method: paymentMethodId },
   });
   notifyWalletChanged(owner);
+}
+
+/**
+ * Deletes the card an owner saved: detaches it at Stripe, then forgets the
+ * cached row. `none` means there was nothing to delete — callers may treat
+ * the operation as idempotent. An already-detached payment method at Stripe
+ * is forgotten without error.
+ */
+export async function deleteSavedCard(
+  ownerType: OwnerType,
+  ownerId: string,
+): Promise<"deleted" | "none"> {
+  const [row] = await db
+    .select({
+      stripePaymentMethodId: billingPaymentMethods.stripePaymentMethodId,
+    })
+    .from(billingPaymentMethods)
+    .where(
+      and(
+        eq(billingPaymentMethods.ownerType, ownerType),
+        eq(billingPaymentMethods.ownerId, ownerId),
+      ),
+    )
+    .limit(1);
+  if (!row) return "none";
+  if (stripe) {
+    try {
+      await stripe.paymentMethods.detach(row.stripePaymentMethodId);
+    } catch (err) {
+      const code =
+        typeof err === "object" && err !== null
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (code !== "resource_missing") {
+        logger.warn(
+          { err: String(err), ownerType, ownerId },
+          "[billing] saved card detach failed",
+        );
+        throw ERR.BIL_004();
+      }
+    }
+  } else {
+    throw ERR.BIL_001();
+  }
+  await forgetSavedCard(row.stripePaymentMethodId);
+  await disableAutoTopupForPaymentMethod(row.stripePaymentMethodId);
+  return "deleted";
 }
 
 // The cache follows Stripe: a detached card is forgotten.

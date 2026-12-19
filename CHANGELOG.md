@@ -6,23 +6,94 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Danger zone profile tab.** The profile page gains a top-level `Danger zone`
+  tab after `Account`: the account deletion card moved there, alongside a new
+  "Clear my information" action that empties every manually entered profile
+  field (contact/address/company details, OIDC claims, avatar) without touching
+  the display name, email, sign-in or application access.
+- **Credit tab sub-tabs.** The profile credit page is split into `Overview`
+  (balance, add credit, the validated payment card under the Buy credit button,
+  and a "Manage on Stripe" button opening the Stripe Billing Portal) and
+  `Consumption` (spend chart, details and the daily table).
+- **Remove saved card.** `DELETE /api/user/billing/payment-method` detaches the
+  card at Stripe and forgets the cached row (idempotent; `BIL_004` when Stripe
+  refuses the detach). The profile page offers a "Remove card" button with a
+  confirmation dialog.
+
+### Changed
+
+- **Plan change picker.** The self-service plan change dialog in the profile
+  `Applications` tab presents the available plans as clickable blocks in a
+  responsive grid (name, description, features, pricing, current-plan badge)
+  instead of a dropdown.
+
 ### Fixed
 
-- **RP-initiated logout with an `id_token_hint` now returns to the application.**
-  BetterAuth only stores `post_logout_redirect_uri` in its signed confirmation
-  state when `client_id` is present. The logout interceptor now derives the
-  client from the hint and reissues the same GET with `client_id`, so confirming
-  the templated page redirects to the registered callback instead of clearing
-  the confirmation cookie and failing on a second click.
-- **Raiversed passkey MFA completes.** The passkey branch called the login-only
-  `redirectAfterMfa` helper from the standalone two-factor page; it now uses the
-  page's `redirectAfter` helper.
-- **Raiversed login/register now host the split RAIVERSED shell directly**:
-  black-and-white pitch on the left, authentication form on the right, with the
-  same copy and footer treatment as the former intermediate page.
+- **Self-service plan prices carry their full shape.** `GET /api/user/subscription`
+  now returns `billingType`, `featureKey`, `unit` and `usageLimit` on each price
+  (as the admin plan endpoint does), so the plan picker no longer labels paid
+  plans as free or drops metered information. The picker blocks gained a
+  responsive, overflow-safe layout (price rows and badges wrap inside the card)
+  and the plan modal is widened to `xl`.
+- OAuth clients linked to an application through `oauthClient.metadata.applicationId`
+  (the `raiversed-sdk` device-flow client) now resolve to that application on
+  every token-issuance path. Previously the guards looked the application up by
+  `applications.slug = client_id`, so every token request from the linked client
+  was rejected and no SDK device sign-in could complete. Broken links fail closed.
 
 ### Added
 
+- **GPU resources (`gpu://u-<user>/<name>`).** GPU nodes are now user-owned
+  resources declared by the relay at enrolment (`POST
+  /api/internal/gateway/gpu/attach` with `{ ownerSub, resourceName }`, idempotent,
+  answering `{ resourceId, resourceUri, resourceName, created }`), replacing team
+  pools. Nodes are declared in the `catalogue` application, auto-shared with
+  opted-in applications, and shared like any other resource (user, organization,
+  plan grants). The `gpu` locator is now `u-<username>/<node-name>` and is bound
+  to the username of the account that owns the resource. `POST
+  /api/internal/gateway/accessible-resources` (scope `resources:read`) lists the
+  resources a forwarded user token may reach, scheme/pool-filterable, for
+  relay-side `gpu://auto` resolution. `providerSub` attribution now requires the
+  provider to be the resource owner and is refused with the new `RES_024`
+  (`RES_022` is retired). Breaking: `gpu://<team-slug>` is invalid,
+  `gpu/pools/sync` is removed, and GPU per-second metering is owned by raiversed
+  (no auth-service GPU ledger).
+
+## [0.3.0] - 2026-12-18
+
+### Added
+
+
+- **Teams**: a user creates a team through `POST /api/user/organizations`, becomes its owner,
+  and lists their memberships with `GET /api/user/organizations?team=true|false`. The server
+  generates the slug; a team never carries a domain and never auto-enrolls anyone.
+- Invitation tokens: an owner issues one with `POST /api/user/organizations/:id/invitation-token`
+  (7 days, usable any number of times, shown once, stored as a hash). Anyone redeems it with
+  `POST /api/user/organizations/join`. `DELETE` on the same path revokes it.
+- `POST /api/user/organizations/:id/leave`. The last owner of a team cannot leave.
+- Scope `organizations:self:manage`, granted to an application by its **Teams** option
+  (`teamsEnabled`). The console turns the option on with the `org` claim; it can be switched
+  off on its own.
+- Error codes `ORG_011` (last owner), `ORG_012` (operation reserved to teams), `ORG_013`
+  (team quota reached) and `ORG_014` (invitation token not valid).
+- `TEAM_MAX_PER_USER` (default `10`) bounds the teams one creator may own.
+- `GET /api/admin/organizations?team=true|false` filters the administrator listing.
+- Rate limit on team writes (create, join, token issuance): 60 requests per minute per IP.
+
+
+- **GPU pools (`gpu://<team-slug>`).** A native `gpu` resource scheme with the
+  `gpu` adapter and the `gpu-relay` validator; pools are application-owned by
+  the `catalogue` application, declared and validated by the relay's pool sync,
+  and granted read-only to the team organization and opted-in applications.
+  Team slugs are now immutable so a pool URI cannot drift. New machine routes
+  `POST /api/internal/gateway/gpu/{authorize,attach,pools/sync}` (scopes
+  `gateway:gpu:authorize`, `gateway:gpu:attach`), the `gpu:serve` and
+  `gpu:execute` user scopes, and the `raiversed-sdk` public device-flow client
+  linked to the `raiversed` application. Usage accepts an optional `providerSub`
+  for pooled resources, stored in the new `resource_usage_records.provider_user_id`
+  column. Baseline migration regenerated; existing databases must be recreated.
 - **Owner-facing application display fields and detail endpoint.** The machine
   listing (`GET /api/internal/users/:userId/applications`, scope
   `applications:owned:read`) now returns each application's `icon` and `url`,
@@ -56,40 +127,6 @@ All notable changes to auth-service are documented in this file. The format foll
   Migration: `drizzle/0000_initial_schema.sql` is regenerated with the `developer_mcp_keys`
   table; existing databases are reset.
 
-### Breaking
-
-- **Application-scoped resources.** An application sees and uses only the resources it owns
-  or that were shared with it; no application can list everything a user owns. The database
-  baseline `drizzle/0000_initial_schema.sql` is regenerated: existing databases are reset.
-- `POST /api/internal/resources/authorize` and `/resources/accessible` take the calling
-  application from the machine token. `clientId` is no longer read from the body; an optional
-  `actorClientId` is kept for audit only. Denials gain `invalid_client`, `invalid_audience`,
-  `not_in_scope` and `insufficient_permission`.
-- Bearer user tokens are confined to the application they were issued to on every
-  `/api/user/*` resource route; the web session keeps its global view.
-- `POST /api/internal/gateway/entitlements` takes `{ token }` and derives the person and the
-  application itself (the `userId` route is gone). Answers carry a signed `decisionId`
-  (`GATEWAY_DECISION_TTL_S`, default 60 s). `POST /api/internal/gateway/usage` takes
-  `decisionId` and `startedAt` instead of `subjectId` and `clientId` (`400 RES_016`).
-- LiteLLM resources live in a namespace that follows the owner: `u-<username>` for a user,
-  the application slug otherwise. Application slugs can no longer start with `u-`, and the
-  first locator segment accepts 65 characters. A username cannot change while the account
-  owns resources in its namespace (`409 RES_018`); `preferred_username` no longer falls back
-  to the email or the first name.
-- `DELETE /api/user/resources/:resourceId` always deletes (`409 RES_019` while the relay
-  serves the model); resources are no longer disabled. Grants are cleaned up with their
-  resource, user, organisation or application.
-
-### Removed
-
-- SaaS instance provisioning moved to the private `auth-tenant` service. Removed
-  `POST /api/internal/landing/saas`, `src/services/saas/`, `deploy/provisioner/`, the
-  `SAAS_*` environment variables and the `PROV_001`–`PROV_004` error codes. The landing
-  now authenticates as a standard OAuth `client_credentials` client and calls
-  `auth-tenant` directly; auth-service only issues the `tenants:provision` machine scope
-  for the tenant-provisioning protected resource.
-
-### Added
 
 - Machine API for a trusted service that runs developer onboarding, all off by default and
   never in the default machine scopes: `users:roles:grant` (`GET` / `POST` / `DELETE
@@ -221,36 +258,8 @@ All notable changes to auth-service are documented in this file. The format foll
   filter (`true`/`false`) so a client can page only public teams it has not joined. The
   organization selection used by login still ignores every team.
 
-### Fixed
-
-- Console: creating an organisation, plan, application or everyone grant from the resource
-  grant dialog failed with a validation error because the form sent `subjectEmail: null`.
-- `GET /api/user/resource-activity` counts the usage of a resource registered in another
-  application (such as the catalogue) when it was consumed through the requested application,
-  and answers `404 APP_002` for an unknown application. Before, owners saw no activity on
-  shared relay models.
-
-## [0.3.0] - 2026-11-22
-
-### Added
-
-- **Teams**: a user creates a team through `POST /api/user/organizations`, becomes its owner,
-  and lists their memberships with `GET /api/user/organizations?team=true|false`. The server
-  generates the slug; a team never carries a domain and never auto-enrolls anyone.
-- Invitation tokens: an owner issues one with `POST /api/user/organizations/:id/invitation-token`
-  (7 days, usable any number of times, shown once, stored as a hash). Anyone redeems it with
-  `POST /api/user/organizations/join`. `DELETE` on the same path revokes it.
-- `POST /api/user/organizations/:id/leave`. The last owner of a team cannot leave.
-- Scope `organizations:self:manage`, granted to an application by its **Teams** option
-  (`teamsEnabled`). The console turns the option on with the `org` claim; it can be switched
-  off on its own.
-- Error codes `ORG_011` (last owner), `ORG_012` (operation reserved to teams), `ORG_013`
-  (team quota reached) and `ORG_014` (invitation token not valid).
-- `TEAM_MAX_PER_USER` (default `10`) bounds the teams one creator may own.
-- `GET /api/admin/organizations?team=true|false` filters the administrator listing.
-- Rate limit on team writes (create, join, token issuance): 60 requests per minute per IP.
-
 ### Changed
+
 
 - `GET /api/user/organizations` accepts the `organizations:self:manage` scope as well as
   `resources:self:manage`, and each entry carries a `team` flag.
@@ -258,8 +267,28 @@ All notable changes to auth-service are documented in this file. The format foll
 - The initial migration baseline was regenerated (pre-production). New columns:
   `organization.team`, `organization.created_by`, `applications.teams_enabled`; new table
   `team_invitation_tokens`.
+- **BetterAuth 1.7.15 → 1.7.30.** Security fixes relevant to this deployment:
+  sessions revoked through `secondaryStorage` with `storeSessionInDatabase` are
+  refused on their next read (the Redis mirror mode used here), email/phone OTP
+  resend and verification-value races, `/admin/update-user` phone changes now
+  require `user:set-phone`, trusted-origin wildcard matching, string
+  `email_verified` claims, and refresh tokens without `offline_access` ending
+  with their session. `InternalAdapter.createVerificationValue` and
+  `updateVerificationByIdentifier` may now return `null`. New provider options
+  adopted: `assertionClockTolerance` (30 s clock skew for `private_key_jwt`
+  client assertions) and discovery advertises
+  `token_endpoint_auth_methods_supported` (`client_secret_basic`,
+  `client_secret_post`, `private_key_jwt`, `none`) per RFC 8414. `/api/auth/*`
+  responses now expose `WWW-Authenticate` to registered origins so cross-origin
+  browser clients can read 401 challenges.
+- **Version unified at 0.3.0.** The unpublished root `0.4.0` bump is folded into
+  this release; the frontend package moves to `0.3.0` as well. Dependencies were
+  updated within patch/minor across root and frontend (better-auth family,
+  fastify, vitest, vite, ioredis, postgres, nodemailer, …); no major version was
+  adopted.
 
 ### Fixed
+
 
 - The resource lists (`GET /api/user/resources`, `GET /api/user/apps/:appId/resources`) return
   `permissions`, so the sharing dialogs offer the read and write levels; the application list
@@ -271,3 +300,60 @@ All notable changes to auth-service are documented in this file. The format foll
 - The OAuth client's scopes follow the application's Resource sharing flag when the flag
   changes, and at creation. Before, only an explicit `allowedScopes` update was mirrored to the
   OAuth client, so toggling the flag alone could leave the client without the scope.
+
+
+- **RP-initiated logout with an `id_token_hint` now returns to the application.**
+  BetterAuth only stores `post_logout_redirect_uri` in its signed confirmation
+  state when `client_id` is present. The logout interceptor now derives the
+  client from the hint and reissues the same GET with `client_id`, so confirming
+  the templated page redirects to the registered callback instead of clearing
+  the confirmation cookie and failing on a second click.
+- **Raiversed passkey MFA completes.** The passkey branch called the login-only
+  `redirectAfterMfa` helper from the standalone two-factor page; it now uses the
+  page's `redirectAfter` helper.
+- **Raiversed login/register now host the split RAIVERSED shell directly**:
+  black-and-white pitch on the left, authentication form on the right, with the
+  same copy and footer treatment as the former intermediate page.
+
+
+- Console: creating an organisation, plan, application or everyone grant from the resource
+  grant dialog failed with a validation error because the form sent `subjectEmail: null`.
+- `GET /api/user/resource-activity` counts the usage of a resource registered in another
+  application (such as the catalogue) when it was consumed through the requested application,
+  and answers `404 APP_002` for an unknown application. Before, owners saw no activity on
+  shared relay models.
+
+### Breaking
+
+
+- **Application-scoped resources.** An application sees and uses only the resources it owns
+  or that were shared with it; no application can list everything a user owns. The database
+  baseline `drizzle/0000_initial_schema.sql` is regenerated: existing databases are reset.
+- `POST /api/internal/resources/authorize` and `/resources/accessible` take the calling
+  application from the machine token. `clientId` is no longer read from the body; an optional
+  `actorClientId` is kept for audit only. Denials gain `invalid_client`, `invalid_audience`,
+  `not_in_scope` and `insufficient_permission`.
+- Bearer user tokens are confined to the application they were issued to on every
+  `/api/user/*` resource route; the web session keeps its global view.
+- `POST /api/internal/gateway/entitlements` takes `{ token }` and derives the person and the
+  application itself (the `userId` route is gone). Answers carry a signed `decisionId`
+  (`GATEWAY_DECISION_TTL_S`, default 60 s). `POST /api/internal/gateway/usage` takes
+  `decisionId` and `startedAt` instead of `subjectId` and `clientId` (`400 RES_016`).
+- LiteLLM resources live in a namespace that follows the owner: `u-<username>` for a user,
+  the application slug otherwise. Application slugs can no longer start with `u-`, and the
+  first locator segment accepts 65 characters. A username cannot change while the account
+  owns resources in its namespace (`409 RES_018`); `preferred_username` no longer falls back
+  to the email or the first name.
+- `DELETE /api/user/resources/:resourceId` always deletes (`409 RES_019` while the relay
+  serves the model); resources are no longer disabled. Grants are cleaned up with their
+  resource, user, organisation or application.
+
+### Removed
+
+
+- SaaS instance provisioning moved to the private `auth-tenant` service. Removed
+  `POST /api/internal/landing/saas`, `src/services/saas/`, `deploy/provisioner/`, the
+  `SAAS_*` environment variables and the `PROV_001`–`PROV_004` error codes. The landing
+  now authenticates as a standard OAuth `client_credentials` client and calls
+  `auth-tenant` directly; auth-service only issues the `tenants:provision` machine scope
+  for the tenant-provisioning protected resource.

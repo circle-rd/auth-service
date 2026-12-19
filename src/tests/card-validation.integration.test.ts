@@ -271,6 +271,75 @@ describe("card validation completion", () => {
   });
 });
 
+describe("DELETE /api/user/billing/payment-method", () => {
+  it("→ 401 without a session", async () => {
+    vi.spyOn(auth.api, "getSession").mockResolvedValue(null);
+    const res = await app.inject({ method: "DELETE", url: BASE });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("→ 204 and nothing is touched when no card is saved", async () => {
+    await seedUser("card-user");
+    asUser("card-user");
+    const res = await app.inject({ method: "DELETE", url: BASE });
+    expect(res.statusCode).toBe(204);
+    expect(calls.detached).toEqual([]);
+  });
+
+  it("→ detaches the card at Stripe and forgets the cached row", async () => {
+    await seedUser("card-user");
+    await completeCardValidation({
+      customer: "cus_card",
+      setup_intent: "seti_1",
+    } as unknown as Stripe.Checkout.Session);
+
+    asUser("card-user");
+    const res = await app.inject({ method: "DELETE", url: BASE });
+
+    expect(res.statusCode).toBe(204);
+    expect(calls.detached).toContain("pm_new");
+    expect(await db.select().from(billingPaymentMethods)).toEqual([]);
+    const get = await app.inject({ method: "GET", url: BASE });
+    expect(get.json().card).toBeNull();
+  });
+
+  it("→ 502 BIL_004 when Stripe refuses the detach", async () => {
+    await seedUser("card-user");
+    await completeCardValidation({
+      customer: "cus_card",
+      setup_intent: "seti_1",
+    } as unknown as Stripe.Checkout.Session);
+    stripeClient.paymentMethods.detach.mockRejectedValueOnce({
+      code: "api_error",
+    } as never);
+
+    asUser("card-user");
+    const res = await app.inject({ method: "DELETE", url: BASE });
+
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error.code).toBe("BIL_004");
+    // The cache row is kept so a retry can succeed.
+    expect(await db.select().from(billingPaymentMethods)).not.toEqual([]);
+  });
+
+  it("→ forgets the row when the card is already detached at Stripe", async () => {
+    await seedUser("card-user");
+    await completeCardValidation({
+      customer: "cus_card",
+      setup_intent: "seti_1",
+    } as unknown as Stripe.Checkout.Session);
+    stripeClient.paymentMethods.detach.mockRejectedValueOnce({
+      code: "resource_missing",
+    } as never);
+
+    asUser("card-user");
+    const res = await app.inject({ method: "DELETE", url: BASE });
+
+    expect(res.statusCode).toBe(204);
+    expect(await db.select().from(billingPaymentMethods)).toEqual([]);
+  });
+});
+
 describe("POST /api/webhooks/stripe — card validation", () => {
   function deliver(id: string) {
     constructEvent.mockReturnValue({

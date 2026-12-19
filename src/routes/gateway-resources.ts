@@ -5,6 +5,7 @@ import {
   requireMachineScope,
 } from "../services/machine-auth.js";
 import { listAccessibleResources } from "../services/resources/access.js";
+import { listingWithGatewayFacts } from "../services/gateway-facts.js";
 import {
   authorize,
   type AccessDecision,
@@ -85,6 +86,9 @@ const usageBodySchema = z
     promptTokens: z.number().int().min(0).nullable().default(null),
     completionTokens: z.number().int().min(0).nullable().default(null),
     totalTokens: z.number().int().min(0).nullable().default(null),
+    // The paid provider of a pooled resource (a GPU node owner). Only accepted
+    // for the `gpu` scheme; the usage service enforces that.
+    providerSub: z.string().trim().min(1).max(256).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -280,7 +284,7 @@ export async function gatewayResourceRoutes(
         scheme: query.scheme,
         caller: { id: caller.applicationId, slug: caller.clientId },
       });
-      await reply.send({ resources });
+      await reply.send({ resources: await listingWithGatewayFacts(resources) });
     },
   );
 
@@ -315,6 +319,9 @@ export async function gatewayResourceRoutes(
         promptTokens: body.promptTokens,
         completionTokens: body.completionTokens,
         totalTokens: body.totalTokens,
+        ...(body.providerSub !== undefined
+          ? { providerSub: body.providerSub }
+          : {}),
         gatewayKeyId: decision.key ?? null,
       });
       req.log.info(

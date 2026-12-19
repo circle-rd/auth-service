@@ -1,6 +1,7 @@
 import { eq, type SQL } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { applications } from "../../db/schema.js";
+import { loadApplicationForClient } from "../client-application.js";
 import type { ResourceGrantRow } from "./grants.js";
 import { raisePermission, type ResourcePermission } from "./types.js";
 
@@ -80,4 +81,19 @@ export function loadSharingApplicationBySlug(
   slug: string,
 ): Promise<SharingApplication | null> {
   return loadSharingApplicationWhere(eq(applications.slug, slug));
+}
+
+/** The application behind a verified token's client, sharing-enabled. */
+export async function loadSharingApplicationForClient(
+  clientId: string,
+): Promise<SharingApplication | null> {
+  const application = await loadApplicationForClient(clientId);
+  if (!application?.isActive || !application.resourceSharingEnabled) {
+    return null;
+  }
+  return {
+    id: application.id,
+    slug: application.slug,
+    allowedResources: application.allowedResources,
+  };
 }

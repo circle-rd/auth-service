@@ -8,10 +8,8 @@ import {
 } from "../services/gateway-keys.js";
 import { listGatewayEntitlements } from "../services/gateway-inventory.js";
 import { requestGatewayInventorySync } from "../services/gateway-inventory-sync.js";
-import { applyGatewayModelFacts } from "../services/gateway-model-facts.js";
-import { modelFactsBodySchema } from "../services/model-facts.js";
 import { verifyBearerAccessToken } from "../services/oauth-tokens.js";
-import { loadSharingApplicationBySlug } from "../services/resources/application-scope.js";
+import { loadSharingApplicationForClient } from "../services/resources/application-scope.js";
 import { signDecision } from "../services/resources/decision-token.js";
 import { POOL_PATTERN } from "../services/resources/policy-batch.js";
 
@@ -56,7 +54,9 @@ export async function gatewayInternalRoutes(
       if (verified.userId === null) {
         throw ERR.AUTH_011("A user-bound access token is required");
       }
-      const application = await loadSharingApplicationBySlug(verified.clientId);
+      const application = await loadSharingApplicationForClient(
+        verified.clientId,
+      );
       if (!application) {
         throw ERR.AUTH_011(
           "The token was not issued to an application with resource sharing",
@@ -71,7 +71,9 @@ export async function gatewayInternalRoutes(
       });
       await reply.send({
         subjectId: verified.userId,
-        clientId: application.slug,
+        // The LiteLLM hook compares this with the token's azp; the linked SDK
+        // client must see its own client id, not the application slug.
+        clientId: verified.clientId,
         decisionId,
         expiresAt: expiresAt.toISOString(),
         ...(await listGatewayEntitlements(
@@ -115,20 +117,6 @@ export async function gatewayInternalRoutes(
         expiresAt: expiresAt.toISOString(),
         ...entitlements,
       });
-    },
-  );
-
-  fastify.post(
-    "/model-facts",
-    { config: INTERNAL_RATE_LIMIT },
-    async (req, reply) => {
-      await requireMachineScope(
-        req.headers.authorization,
-        "gateway:model-facts:write",
-      );
-      const body = modelFactsBodySchema.parse(req.body);
-      await applyGatewayModelFacts(body, new Date());
-      await reply.status(204).send();
     },
   );
 

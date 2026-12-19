@@ -9,9 +9,8 @@ import { getMyConsumption } from '@/api/consumption';
 import { getMyOrganizations } from '@/api/organizations';
 import { getMySubscriptions, changeMyPlan } from '@/api/subscriptions';
 import { getMyMfaState } from '@/api/passkeys';
-import type { Session, ConsumptionAggregate, UserSubscriptionEntry, UserSubscriptionPlan, MfaState } from '@/types';
+import type { Session, ConsumptionAggregate, UserSubscriptionEntry, MfaState } from '@/types';
 import { useToast } from '@/composables/useToast';
-import { formatMinorAmount } from '@/utils/money';
 import ProfileLayout from '@/components/layout/ProfileLayout.vue';
 import BaseButton from '@/components/ui/BaseButton.vue';
 import BaseInput from '@/components/ui/BaseInput.vue';
@@ -26,13 +25,15 @@ import ChangePasswordModal from '@/components/profile/ChangePasswordModal.vue';
 import PasskeySettings from '@/components/profile/PasskeySettings.vue';
 import AvatarModal from '@/components/profile/AvatarModal.vue';
 import WalletPanel from '@/components/profile/WalletPanel.vue';
+import PlanPickerGrid from '@/components/profile/PlanPickerGrid.vue';
 import DeleteAccountPanel from '@/components/profile/DeleteAccountPanel.vue';
+import ClearInfoPanel from '@/components/profile/ClearInfoPanel.vue';
 import ActiveSessionsPanel from '@/components/profile/ActiveSessionsPanel.vue';
 import ApplicationsAccessPanel from '@/components/profile/ApplicationsAccessPanel.vue';
 import BillingUsagePanel from '@/components/profile/BillingUsagePanel.vue';
 import SshKeysPanel from '@/components/profile/SshKeysPanel.vue';
 import { useAppBranding } from '@/composables/useAppBranding';
-import { ShieldCheck, ShieldAlert, Building2, RefreshCw, Lock, CreditCard, Pencil, CalendarDays, AppWindow, BadgeCheck, UserPlus } from '@lucide/vue';
+import { ShieldCheck, ShieldAlert, Building2, RefreshCw, Lock, Pencil, CalendarDays, AppWindow, BadgeCheck, UserPlus } from '@lucide/vue';
 import type { SelectOption } from '@/types/select';
 import { countryDefaults, countryFlag, countryName, countryOptions } from '@/utils/countries';
 
@@ -43,16 +44,22 @@ const toast = useToast();
 
 const route = useRoute();
 const router = useRouter();
-// A payment provider return lands on the credit tab.
-type ProfileTabKey = 'account' | 'security' | 'organizations' | 'applications' | 'credit';
-const PROFILE_TABS: readonly ProfileTabKey[] = ['account', 'security', 'organizations', 'applications', 'credit'];
+type ProfileTabKey = 'account' | 'security' | 'organizations' | 'applications' | 'credit' | 'danger';
+const PROFILE_TABS: readonly ProfileTabKey[] = ['account', 'security', 'organizations', 'applications', 'credit', 'danger'];
 const { sshSharing } = useAppBranding();
 
-// The tab is the URL fragment (`/profile#credit`), so a tab can be bookmarked or linked.
-function initialTab(): ProfileTabKey {
-  if (route.query.topup !== undefined || route.query.card !== undefined) return 'credit';
-  const fragment = route.hash.replace(/^#/, '');
+// The tab is the URL fragment (`/profile#security`), so a rank-1 tab can be
+// bookmarked or linked. The link works on first load and stays in sync with
+// back/forward navigation and in-page hash changes.
+function tabFromHash(hash: string): ProfileTabKey {
+  const fragment = hash.replace(/^#/, '');
   return PROFILE_TABS.find((tab) => tab === fragment) ?? 'account';
+}
+
+function initialTab(): ProfileTabKey {
+  // A payment provider return lands on the credit tab.
+  if (route.query.topup !== undefined || route.query.card !== undefined) return 'credit';
+  return tabFromHash(route.hash);
 }
 
 const activeTab = ref<ProfileTabKey>(initialTab());
@@ -62,12 +69,21 @@ watch(activeTab, (tab) => {
   void router.replace({ query: { ...route.query }, hash: `#${tab}` });
 });
 
+watch(
+  () => route.hash,
+  (hash) => {
+    const tab = tabFromHash(hash);
+    if (tab !== activeTab.value) activeTab.value = tab;
+  },
+);
+
 const profileTabs = [
   { key: 'account' as const, label: t('profile.tabAccount') },
   { key: 'security' as const, label: t('profile.tabSecurity') },
   { key: 'organizations' as const, label: t('profile.tabOrganizations') },
   { key: 'applications' as const, label: t('profile.tabApplications') },
   { key: 'credit' as const, label: t('profile.tabCredit') },
+  { key: 'danger' as const, label: t('profile.tabDangerZone') },
 ];
 
 const profileTabOptions = computed<SelectOption[]>(() =>
@@ -346,6 +362,15 @@ function handleAvatarSaved(image: string | null) {
   if (auth.user) auth.user.image = image;
 }
 
+// The Danger zone clear-info action writes nulls server-side; re-hydrate the
+// form even if it held unsaved edits so stale values are not re-submitted.
+function handleInfoCleared() {
+  if (!auth.user) return;
+  populateForm(auth.user);
+  applyInitialPrefills();
+  initialForm.value = { ...form.value };
+}
+
 onMounted(async () => {
   if (!auth.user) return;
 
@@ -442,10 +467,6 @@ function formatDateShort(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
 }
 
-function formatPrice(amount: string, currency: string) {
-    return formatMinorAmount(Number(amount), currency, { minimumFractionDigits: 2 });
-}
-
 async function handleRevoke(session: Session) {
   try {
     await revokeSession(session.id);
@@ -514,22 +535,6 @@ const showPlanModal = ref(false);
 const planTarget = ref<UserSubscriptionEntry | null>(null);
 const planForm = ref({ planId: '' });
 const planSaving = ref(false);
-
-/** The plan's recurring price, for the picker: "Free" when nothing is charged. */
-function planPriceLabel(plan: UserSubscriptionPlan): string {
-  const recurring = plan.prices.find((p) => p.interval !== 'one_time');
-  if (!recurring || Number(recurring.amount) === 0) return t('profile.planFree');
-  return `${formatPrice(recurring.amount, recurring.currency)} / ${recurring.interval}`;
-}
-
-const planOptions = computed<SelectOption[]>(() =>
-  (planTarget.value?.availablePlans ?? []).map((p) => ({
-    value: p.id,
-    label: p.name,
-    description: planPriceLabel(p),
-    icon: CreditCard,
-  })),
-);
 
 function openPlanModal(sub: UserSubscriptionEntry) {
   planTarget.value = sub;
@@ -727,7 +732,11 @@ async function handleChangePlan() {
       </form>
     </div>
 
-    <DeleteAccountPanel v-if="activeTab === 'account'" class="mt-5" />
+    <!-- Danger zone tab -->
+    <div v-if="activeTab === 'danger'" class="space-y-5">
+      <ClearInfoPanel @cleared="handleInfoCleared" />
+      <DeleteAccountPanel />
+    </div>
 
     <!-- Security tab -->
     <div v-if="activeTab === 'security'" class="space-y-5">
@@ -922,7 +931,7 @@ async function handleChangePlan() {
     </div>
 
     <!-- Credit tab -->
-    <WalletPanel v-if="activeTab === 'credit'" />
+    <WalletPanel v-if="activeTab === 'credit'" :stripe-configured="stripeConfigured" />
 
     <!-- Applications tab -->
     <div v-if="activeTab === 'applications'" class="space-y-5">
@@ -964,15 +973,23 @@ async function handleChangePlan() {
       <BillingUsagePanel v-else :subscriptions="subscriptions" />
     </div>
     <!-- Self-service plan change (only when Stripe is configured) -->
-    <BaseModal :open="showPlanModal" :title="t('profile.changePlanTitle')" @close="showPlanModal = false">
+    <BaseModal :open="showPlanModal" :title="t('profile.changePlanTitle')" size="xl" @close="showPlanModal = false">
       <div class="space-y-4">
         <p class="text-sm text-surface-400">{{ t('profile.changePlanHint', { app: planTarget?.applicationName ?? '' }) }}</p>
-        <BaseSelect v-model="planForm.planId" :label="t('appDetail.subscriptionPlan')" :options="planOptions" />
+        <PlanPickerGrid
+          :plans="planTarget?.availablePlans ?? []"
+          :current-plan-id="planTarget?.plan?.id ?? null"
+          v-model="planForm.planId"
+        />
         <p class="text-xs text-surface-500">{{ t('profile.changePlanPaidNote') }}</p>
       </div>
       <template #footer>
         <BaseButton variant="ghost" @click="showPlanModal = false">{{ t('common.cancel') }}</BaseButton>
-        <BaseButton :loading="planSaving" :disabled="!planForm.planId" @click="handleChangePlan">{{ t('profile.changePlan') }}</BaseButton>
+        <BaseButton
+          :loading="planSaving"
+          :disabled="!planForm.planId || planForm.planId === (planTarget?.plan?.id ?? '')"
+          @click="handleChangePlan"
+        >{{ t('profile.changePlan') }}</BaseButton>
       </template>
     </BaseModal>
 

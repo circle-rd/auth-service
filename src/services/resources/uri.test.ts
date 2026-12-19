@@ -70,6 +70,24 @@ describe("resource URI", () => {
     expect(() => buildResourceUri("gine", "project id")).toThrow();
   });
 
+  it("accepts a user-namespaced locator as the GPU node locator", () => {
+    expect(buildResourceUri("gpu", "u-alice/rig-1a2b")).toBe(
+      "gpu://u-alice/rig-1a2b",
+    );
+    for (const locator of [
+      "Team-A",
+      "team-a",
+      "u-/rig",
+      "u-alice/",
+      "u-alice/Rig",
+      "u-alice/rig_1",
+      "u-alice/rig/extra",
+      "",
+    ]) {
+      expect(() => assertLocator("gpu", locator)).toThrow();
+    }
+  });
+
   it("keeps the default locator opaque", () => {
     expect(assertLocator("gine", "project_db_id")).toBe("project_db_id");
     expect(assertLocator("gine", "team/project/sub")).toBe("team/project/sub");
@@ -93,6 +111,7 @@ describe("built-in schemes", () => {
       "ssh",
       "https",
       "file",
+      "gpu",
     ]);
     expect(isBuiltinScheme("llm")).toBe(true);
     expect(isBuiltinScheme("gine")).toBe(false);

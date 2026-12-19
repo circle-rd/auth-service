@@ -2,10 +2,15 @@ import { eq } from "drizzle-orm";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { oauthClient } from "../db/auth-schema.js";
-import { applications } from "../db/schema.js";
 import { ERR } from "../errors.js";
 import type { MachineScope } from "./machine-scopes.js";
 import { verifyBearerAccessToken } from "./oauth-tokens.js";
+import { loadApplicationForClientMetadata } from "./client-application.js";
+
+interface MachineClient {
+  clientId: string;
+  metadata: unknown;
+}
 
 /**
  * Authorize a machine-to-machine call: a valid `client_credentials` token
@@ -13,10 +18,10 @@ import { verifyBearerAccessToken } from "./oauth-tokens.js";
  * the token, so disabling a client or removing a scope takes effect at once
  * instead of when the (possibly stateless JWT) token expires.
  */
-export async function requireMachineScope(
+async function authorizeMachineClient(
   authorization: string | undefined,
   scope: MachineScope,
-): Promise<{ clientId: string }> {
+): Promise<MachineClient> {
   if (!authorization?.startsWith("Bearer ")) throw ERR.AUTH_001();
 
   const verified = await verifyBearerAccessToken(authorization.slice(7));
@@ -40,6 +45,7 @@ export async function requireMachineScope(
     .select({
       disabled: oauthClient.disabled,
       scopes: oauthClient.clientCredentialsScopes,
+      metadata: oauthClient.metadata,
     })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, verified.clientId))
@@ -47,25 +53,31 @@ export async function requireMachineScope(
   if (!client || client.disabled || !client.scopes?.includes(scope)) {
     throw ERR.AUTH_011(`Client is not authorized for scope: ${scope}`);
   }
-  return { clientId: verified.clientId };
+  return { clientId: verified.clientId, metadata: client.metadata };
+}
+
+export async function requireMachineScope(
+  authorization: string | undefined,
+  scope: MachineScope,
+): Promise<{ clientId: string }> {
+  const { clientId } = await authorizeMachineClient(authorization, scope);
+  return { clientId };
 }
 
 /**
- * Authorize a machine call made on behalf of one application. The client id of
- * a client_credentials token is the application slug, so the caller can only
- * ever act for its own application: no route accepts an application id from
- * the request.
+ * Authorize a machine call made on behalf of one application. The caller can
+ * only ever act for the application behind its client: no route accepts an
+ * application id from the request.
  */
 export async function requireMachineApplication(
   authorization: string | undefined,
   scope: MachineScope,
 ): Promise<{ applicationId: string; clientId: string }> {
-  const { clientId } = await requireMachineScope(authorization, scope);
-  const [app] = await db
-    .select({ id: applications.id })
-    .from(applications)
-    .where(eq(applications.slug, clientId))
-    .limit(1);
+  const { clientId, metadata } = await authorizeMachineClient(
+    authorization,
+    scope,
+  );
+  const app = await loadApplicationForClientMetadata(clientId, metadata);
   if (!app) throw ERR.APP_002();
   return { applicationId: app.id, clientId };
 }

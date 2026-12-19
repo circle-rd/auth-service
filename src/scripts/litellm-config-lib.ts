@@ -125,6 +125,29 @@ export function planModelImport(
   });
 }
 
+export type AccessGroupImportAction =
+  | { kind: "create"; group: GatewayAccessGroup }
+  | { kind: "update"; group: GatewayAccessGroup; id: string };
+
+/** Match each desired access group against the deployed ones, by name. */
+export function planAccessGroupImport(
+  deployed: ReadonlyArray<{
+    access_group_name: string;
+    access_group_id: string;
+  }>,
+  desired: GatewayAccessGroup[],
+): AccessGroupImportAction[] {
+  const byName = new Map(
+    deployed.map((group) => [group.access_group_name, group.access_group_id]),
+  );
+  return desired.map((group) => {
+    const id = byName.get(group.access_group_name);
+    return id === undefined
+      ? { kind: "create", group }
+      : { kind: "update", group, id };
+  });
+}
+
 export interface GatewayClient {
   base: string;
   masterKey: string;
@@ -193,6 +216,53 @@ export async function exportGatewayConfig(
   };
 }
 
+export interface GatewayImportPlan {
+  models: ModelImportAction[];
+  accessGroups: AccessGroupImportAction[];
+}
+
+/** Render a dry-run import plan, including the access-group changes. */
+export function formatGatewayImportPlan(plan: GatewayImportPlan): string {
+  const modelsCreated = plan.models
+    .filter((action) => action.kind === "create")
+    .map((action) => action.model.model_name);
+  const modelsUpdated = plan.models
+    .filter((action) => action.kind === "update")
+    .map((action) => action.model.model_name);
+  const groupsCreated = plan.accessGroups
+    .filter((action) => action.kind === "create")
+    .map((action) => action.group.access_group_name);
+  const groupsUpdated = plan.accessGroups
+    .filter((action) => action.kind === "update")
+    .map((action) => action.group.access_group_name);
+  return (
+    `dry-run: ${modelsCreated.length} model(s) to create, ${modelsUpdated.length} to update; ` +
+    `${groupsCreated.length} access group(s) to create, ${groupsUpdated.length} to update; ` +
+    `no write performed\n` +
+    modelsCreated.map((name) => `  + model ${name}\n`).join("") +
+    modelsUpdated.map((name) => `  ~ model ${name}\n`).join("") +
+    groupsCreated.map((name) => `  + group ${name}\n`).join("") +
+    groupsUpdated.map((name) => `  ~ group ${name}\n`).join("")
+  );
+}
+
+/** The create/update plan an import would apply, without writing anything. */
+export async function planGatewayImport(
+  client: GatewayClient,
+  config: GatewayConfig,
+): Promise<GatewayImportPlan> {
+  const deployed = modelInfoSchema.parse(
+    await call(client, "GET", "/model/info"),
+  );
+  const groups = accessGroupsListSchema.parse(
+    await call(client, "GET", "/v1/access_group"),
+  );
+  return {
+    models: planModelImport(deployed.data, config.models),
+    accessGroups: planAccessGroupImport(groups, config.access_groups),
+  };
+}
+
 export interface ImportReport {
   modelsCreated: string[];
   modelsUpdated: string[];
@@ -237,20 +307,17 @@ export async function importGatewayConfig(
     }
   }
 
-  const existing = await call(client, "GET", "/v1/access_group");
-  const byName = new Map(
-    accessGroupsListSchema
-      .parse(existing)
-      .map((g) => [g.access_group_name, g.access_group_id]),
+  const existing = accessGroupsListSchema.parse(
+    await call(client, "GET", "/v1/access_group"),
   );
-  for (const group of config.access_groups) {
-    const id = byName.get(group.access_group_name);
-    if (id) {
-      await call(client, "PUT", `/v1/access_group/${id}`, group);
-      report.groupsUpdated.push(group.access_group_name);
+  for (const action of planAccessGroupImport(existing, config.access_groups)) {
+    const name = action.group.access_group_name;
+    if (action.kind === "update") {
+      await call(client, "PUT", `/v1/access_group/${action.id}`, action.group);
+      report.groupsUpdated.push(name);
     } else {
-      await call(client, "POST", "/v1/access_group", group);
-      report.groupsCreated.push(group.access_group_name);
+      await call(client, "POST", "/v1/access_group", action.group);
+      report.groupsCreated.push(name);
     }
   }
   return report;

@@ -181,6 +181,8 @@ export const ERR = {
   ORG_017: (
     msg = "Only a platform administrator or the team owner can delete this team",
   ) => new ApiError(403, "ORG_017", msg),
+  ORG_018: (msg = "You are not allowed to join this team") =>
+    new ApiError(403, "ORG_018", msg),
   // ── RES ───────────────────────────────────────────────────────────────────
   RES_001: (msg = "Invalid resource data", details?: unknown) =>
     new ApiError(400, "RES_001", msg, details),
@@ -225,6 +227,10 @@ export const ERR = {
     new ApiError(409, "RES_019", msg),
   RES_020: (msg = "Only a revoked or expired grant can be deleted") =>
     new ApiError(409, "RES_020", msg),
+  RES_023: (msg = "Provider attribution is not supported for this resource") =>
+    new ApiError(400, "RES_023", msg),
+  RES_024: (msg = "The provider is not the owner of this resource") =>
+    new ApiError(403, "RES_024", msg),
 
   // ── KEY ───────────────────────────────────────────────────────────────────
   KEY_001: (msg = "Malformed, unknown or revoked gateway key") =>

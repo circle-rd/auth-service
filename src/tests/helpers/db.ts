@@ -58,6 +58,7 @@ export async function cleanDb(): Promise<void> {
       applications,
       login_history,
       invitation,
+      team_member_bans,
       team_invitation_tokens,
       member,
       organization,

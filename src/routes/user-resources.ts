@@ -22,6 +22,7 @@ import {
 } from "../services/resources/access.js";
 import { listMemberApplications } from "../services/resources/apps.js";
 import { listHardwareForResources } from "../services/gateway-hardware.js";
+import { listingWithGatewayFacts } from "../services/gateway-facts.js";
 import { CATALOGUE_SLUG } from "../services/resources/catalogue-app.js";
 import {
   assertActiveMember,
@@ -395,11 +396,10 @@ export async function userResourceRoutes(
         caller: caller.application ?? undefined,
         ...(query.pool !== undefined ? { pool: query.pool } : {}),
       });
-      await reply.send({
-        resources: query.applicationId
-          ? resources.filter((r) => r.applicationId === query.applicationId)
-          : resources,
-      });
+      const visible = query.applicationId
+        ? resources.filter((r) => r.applicationId === query.applicationId)
+        : resources;
+      await reply.send({ resources: await listingWithGatewayFacts(visible) });
     },
   );
 

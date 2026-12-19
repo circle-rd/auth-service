@@ -73,7 +73,7 @@ export const resourceSchemes = pgTable(
     ),
     check(
       "resource_schemes_adapter_check",
-      sql`${t.adapter} IN ('litellm', 'ssh', 'http', 'file', 'external')`,
+      sql`${t.adapter} IN ('litellm', 'ssh', 'http', 'file', 'external', 'gpu')`,
     ),
     check(
       "resource_schemes_owner_check",
@@ -348,6 +348,9 @@ export const resourceUsageRecords = pgTable(
     ownerId: text("owner_id").notNull(),
     subjectType: text("subject_type").$type<ResourceSubjectType>(),
     subjectId: text("subject_id"),
+    // The provider paid for a pooled resource (the GPU node owner). Null for
+    // every scheme that is not pooled.
+    providerUserId: text("provider_user_id"),
     clientId: text("client_id").notNull(),
     applicationId: uuid("application_id").references(() => applications.id, {
       onDelete: "set null",
@@ -383,6 +386,14 @@ export const resourceUsageRecords = pgTable(
     index("resource_usage_records_subject_occurred_idx").on(
       t.subjectId,
       t.occurredAt,
+    ),
+    index("resource_usage_records_provider_occurred_idx").on(
+      t.providerUserId,
+      t.occurredAt,
+    ),
+    check(
+      "resource_usage_records_provider_scheme_check",
+      sql`${t.providerUserId} IS NULL OR ${t.scheme} = 'gpu'`,
     ),
     check(
       "resource_usage_records_source_check",

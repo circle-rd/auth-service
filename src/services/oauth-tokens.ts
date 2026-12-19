@@ -67,7 +67,7 @@ async function loadLocalJwks(): Promise<Jwks> {
 }
 
 export interface VerifiedAccessToken {
-  /** OAuth client id, which equals the application slug. */
+  /** OAuth client id. It may differ from the application slug (SDK clients). */
   clientId: string;
   /** User id for user-bound tokens; null for client_credentials (M2M) tokens. */
   userId: string | null;

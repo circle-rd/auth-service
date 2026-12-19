@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  process.env.GATEWAY_ROUTER_MODELS =
+    "raiversed/free,raiversed/efficient,raiversed/frontier";
+  process.env.GATEWAY_ROUTER_APPLICATION_SLUG = "raiversed";
+});
+
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import {
@@ -837,6 +844,19 @@ describe("generic resource core", () => {
         objectName: "gpt-x",
         parentName: "",
         displayName: "gpt-x",
+        metadata: {
+          pricing: {
+            free: false,
+            inputPerToken: 0.000002,
+            outputPerToken: 0.000006,
+            source: "litellm",
+            stale: false,
+          },
+          mode: "chat",
+          supports: { functionCalling: true },
+          tags: ["text", "tools"],
+          contextLength: 128000,
+        },
       },
       {
         kind: "agent",
@@ -889,6 +909,19 @@ describe("generic resource core", () => {
 
     const entitlements = await listGatewayEntitlements(seedData.ownerId, callerA(seedData));
     expect(entitlements.models).toEqual(["gpt-x"]);
+    expect(entitlements.gatewayFacts["gpt-x"]).toEqual({
+      pricing: { free: false, inputPerToken: 0.000002, outputPerToken: 0.000006 },
+      supports: {
+        functionCalling: true,
+        vision: false,
+        videoInput: false,
+        audioInput: false,
+        audioOutput: false,
+      },
+      mode: "chat",
+      tags: ["text", "tools"],
+      contextLength: 128000,
+    });
     // LiteLLM's object_permission.agents expects agent ids, not display names.
     expect(entitlements.agents).toEqual(["agent-1"]);
     expect(entitlements.mcpServers).toEqual(["server-x"]);
@@ -900,6 +933,32 @@ describe("generic resource core", () => {
       "agent://app-a/analyst",
       "llm://app-a/gpt-x",
       "mcp://app-a/server-x/tool/search",
+    ]);
+    // Every reachable model is paid: routers are not offered.
+    expect(entitlements.models).toEqual(["gpt-x"]);
+
+    await db
+      .update(gatewayObjects)
+      .set({
+        metadata: {
+          pricing: {
+            free: true,
+            inputPerToken: 0,
+            outputPerToken: 0,
+            source: "litellm",
+            stale: false,
+          },
+          mode: "chat",
+          tags: ["text"],
+        },
+      })
+      .where(eq(gatewayObjects.objectName, "gpt-x"));
+    const withFree = await listGatewayEntitlements(seedData.ownerId, callerA(seedData));
+    expect(withFree.models).toEqual([
+      "gpt-x",
+      "raiversed/free",
+      "raiversed/efficient",
+      "raiversed/frontier",
     ]);
   });
 

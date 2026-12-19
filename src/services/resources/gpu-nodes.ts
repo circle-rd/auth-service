@@ -82,7 +82,10 @@ async function adoptGpuNode(
       created: false,
     };
   }
-  const autoShare = await listAutoShareApplicationSlugs();
+  const autoShare =
+    existing.status === "pending_validation"
+      ? await listAutoShareApplicationSlugs()
+      : [];
   const resource = await markResourceValidated(existing.id);
   await shareGpuNode(resource.id, owner.ownerSub, autoShare);
   return {
@@ -96,8 +99,9 @@ async function adoptGpuNode(
 /**
  * Declare a GPU node as a user-owned `gpu://u-<username>/<name>` resource in
  * the catalogue application, mirroring how relay models are declared. The
- * declaration is idempotent; an existing resource is returned as-is and the
- * auto-share grants are (re)made for opted-in applications only on creation.
+ * declaration is idempotent; auto-share grants for opted-in applications are
+ * made when the node is created or an interrupted creation is completed, so
+ * grants the owner revoked are not restored by a re-attach.
  */
 export async function declareGpuNode(input: {
   ownerSub: string;

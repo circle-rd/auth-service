@@ -464,6 +464,23 @@ describe("provisionRouterDeployments", () => {
     );
   });
 
+  it("validates every router before creating any deployment", async () => {
+    env.routerModels = ["raiversed/efficient", "raiversed/free"];
+    models.push({
+      model_name: "raiversed/free",
+      litellm_params: { model: "openai/gpt-4o" },
+      model_info: { id: "deployment-existing" },
+    });
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /not the expected fail-closed auto-router/,
+    );
+    expect(
+      calls.some(
+        (call) => call.method === "POST" && call.path === "/model/new",
+      ),
+    ).toBe(false);
+  });
+
   it("refuses an existing router whose tiers point elsewhere", async () => {
     env.routerModels = ["raiversed/free"];
     const params = routerDeploymentParams("raiversed/free");

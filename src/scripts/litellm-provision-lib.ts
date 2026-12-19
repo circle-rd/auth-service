@@ -426,9 +426,11 @@ export interface RouterDeploymentOutcome {
 }
 
 /**
- * Make sure the configured router deployments exist in the gateway. Existing
- * deployments are kept only when they match the expected fail-closed shape;
- * nothing runs when no router is configured. Idempotent.
+ * Make sure the configured router deployments exist in the gateway. Every
+ * configured router is validated before any deployment is created, so a
+ * refused run leaves no partial state. Existing deployments are kept only when
+ * they match the expected fail-closed shape; nothing runs when no router is
+ * configured. Idempotent.
  */
 export async function provisionRouterDeployments(
   env: ProvisionEnv,
@@ -454,7 +456,7 @@ export async function provisionRouterDeployments(
       );
     }
   }
-  const created: string[] = [];
+  const missing: string[] = [];
   const kept: string[] = [];
   for (const model of env.routerModels) {
     const matches = entriesByName.get(model) ?? [];
@@ -464,16 +466,20 @@ export async function provisionRouterDeployments(
       );
     }
     const existing = matches[0];
-    if (existing) {
-      const mismatch = routerParamsMismatch(model, existing.litellm_params);
-      if (mismatch !== null) {
-        throw new Error(
-          `router deployment '${model}' is not the expected fail-closed auto-router (${mismatch})`,
-        );
-      }
-      kept.push(model);
+    if (existing === undefined) {
+      missing.push(model);
       continue;
     }
+    const mismatch = routerParamsMismatch(model, existing.litellm_params);
+    if (mismatch !== null) {
+      throw new Error(
+        `router deployment '${model}' is not the expected fail-closed auto-router (${mismatch})`,
+      );
+    }
+    kept.push(model);
+  }
+  const created: string[] = [];
+  for (const model of missing) {
     const answer = await gatewayCall(env, masterKey, "POST", "/model/new", {
       model_name: model,
       litellm_params: routerDeploymentParams(model),

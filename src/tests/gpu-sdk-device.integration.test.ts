@@ -201,4 +201,18 @@ describe("gpuApp SDK device flow", () => {
         .where(eq(oauthClient.clientId, SDK_CLIENT_ID));
     }
   });
+
+  it("does not restore a relay audience an admin removed from the application", async () => {
+    await db
+      .update(applications)
+      .set({ allowedResources: [] })
+      .where(eq(applications.slug, "gpu-app"));
+    await ensureGpuSdkClient();
+    const [app] = await db
+      .select({ allowedResources: applications.allowedResources })
+      .from(applications)
+      .where(eq(applications.slug, "gpu-app"))
+      .limit(1);
+    expect(app?.allowedResources).toEqual([]);
+  });
 });

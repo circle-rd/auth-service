@@ -39,7 +39,10 @@ describe("routerParamsMismatch", () => {
       /missing/,
     );
     expect(
-      routerParamsMismatch("raiversed/free", { model: "openai/gpt-4o" }),
+      routerParamsMismatch("raiversed/free", {
+        ...routerDeploymentParams("raiversed/free"),
+        model: "openai/gpt-4o",
+      }),
     ).toMatch(/unexpected/);
     const params = routerDeploymentParams("raiversed/free");
     const config = params.complexity_router_config as {

@@ -84,13 +84,6 @@ export async function ensureGpuSdkClient(): Promise<void> {
       `[bootstrap] ${clientId} is already the slug of another application`,
     );
   }
-  if (!existingClient && !app.allowedResources.includes(relayUrl)) {
-    await db
-      .update(applications)
-      .set({ allowedResources: [...app.allowedResources, relayUrl] })
-      .where(eq(applications.id, app.id));
-  }
-
   await db
     .insert(oauthClient)
     .values({
@@ -141,10 +134,17 @@ export async function ensureGpuSdkClient(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  await db
+  const audienceLinks = await db
     .insert(oauthClientResource)
     .values({ id: generateId(), clientId, resourceId: relayUrl })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: oauthClientResource.id });
+  if (audienceLinks.length > 0 && !app.allowedResources.includes(relayUrl)) {
+    await db
+      .update(applications)
+      .set({ allowedResources: [...app.allowedResources, relayUrl] })
+      .where(eq(applications.id, app.id));
+  }
 
   await enableSchemeForApplicationOnce(app.id, "gpu");
 

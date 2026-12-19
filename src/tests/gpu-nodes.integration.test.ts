@@ -166,6 +166,28 @@ describe("GPU node declaration", () => {
     expect(await grantsOf()).toHaveLength(1);
   });
 
+  it("does not restore auto-share grants when re-attaching a node that failed validation", async () => {
+    await seedSdkApplication();
+    const first = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    await db.delete(resourceGrants);
+    await db
+      .update(resources)
+      .set({ status: "validation_failed" })
+      .where(eq(resources.id, first.resourceId));
+    const second = await declareGpuNode({
+      ownerSub: "alice-id",
+      resourceName: "rig-1a2b",
+    });
+    expect(second.created).toBe(false);
+    expect(second.resourceId).toBe(first.resourceId);
+    const [resource] = await db.select().from(resources);
+    expect(resource?.status).toBe("validated");
+    expect(await grantsOf()).toEqual([]);
+  });
+
   it("rejects invalid node names and owners without a username", async () => {
     await seedSdkApplication();
     await expect(

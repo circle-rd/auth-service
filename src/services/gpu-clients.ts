@@ -134,17 +134,19 @@ export async function ensureGpuSdkClient(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  const audienceLinks = await db
-    .insert(oauthClientResource)
-    .values({ id: generateId(), clientId, resourceId: relayUrl })
-    .onConflictDoNothing()
-    .returning({ id: oauthClientResource.id });
-  if (audienceLinks.length > 0 && !app.allowedResources.includes(relayUrl)) {
-    await db
-      .update(applications)
-      .set({ allowedResources: [...app.allowedResources, relayUrl] })
-      .where(eq(applications.id, app.id));
-  }
+  await db.transaction(async (tx) => {
+    const audienceLinks = await tx
+      .insert(oauthClientResource)
+      .values({ id: generateId(), clientId, resourceId: relayUrl })
+      .onConflictDoNothing()
+      .returning({ id: oauthClientResource.id });
+    if (audienceLinks.length > 0 && !app.allowedResources.includes(relayUrl)) {
+      await tx
+        .update(applications)
+        .set({ allowedResources: [...app.allowedResources, relayUrl] })
+        .where(eq(applications.id, app.id));
+    }
+  });
 
   await enableSchemeForApplicationOnce(app.id, "gpu");
 

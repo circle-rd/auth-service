@@ -21,6 +21,10 @@ import {
   provisionRouterDeployments,
   type ProvisionEnv,
 } from "./litellm-provision-lib.js";
+import {
+  routerDeploymentParams,
+  routerSentinelFor,
+} from "./litellm-router-lib.js";
 
 let env: ProvisionEnv;
 let calls: Array<{
@@ -30,7 +34,11 @@ let calls: Array<{
   auth: string | null;
 }>;
 let answers: Record<string, Array<{ status: number; body: unknown }>>;
-let models: Array<{ model_name: string; model_info: { id: string } }>;
+let models: Array<{
+  model_name: string;
+  litellm_params?: Record<string, unknown>;
+  model_info: { id: string };
+}>;
 let modelInfoStatuses: number[];
 let modelNewStatuses: number[];
 let modelDeleteStatuses: number[];
@@ -402,6 +410,7 @@ describe("provisionRouterDeployments", () => {
     ];
     models.push({
       model_name: "raiversed/free",
+      litellm_params: routerDeploymentParams("raiversed/free"),
       model_info: { id: "deployment-existing" },
     });
 
@@ -418,20 +427,58 @@ describe("provisionRouterDeployments", () => {
       created.map((call) => (call.body as { model_name: string }).model_name),
     ).toEqual(["raiversed/efficient", "raiversed/frontier"]);
     for (const call of created) {
+      const name = (call.body as { model_name: string }).model_name;
+      expect(routerSentinelFor(name)).toBe(`__router_unrouted__/${name}`);
       expect(call.body).toMatchObject({
-        litellm_params: {
-          model: "auto_router/complexity_router",
-          complexity_router_config: {
-            tiers: {
-              SIMPLE: ["raiversed/unrouted"],
-              MEDIUM: ["raiversed/unrouted"],
-              COMPLEX: ["raiversed/unrouted"],
-              REASONING: ["raiversed/unrouted"],
-            },
-          },
-        },
+        litellm_params: routerDeploymentParams(name),
       });
     }
+  });
+
+  it("refuses a sentinel that collides with a real deployment", async () => {
+    env.routerModels = ["raiversed/free"];
+    models.push({
+      model_name: "__router_unrouted__/raiversed/free",
+      litellm_params: { model: "openai/gpt-4o" },
+      model_info: { id: "real-model" },
+    });
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /sentinel '.*' for 'raiversed\/free' already exists/,
+    );
+    expect(
+      calls.some(
+        (call) => call.method === "POST" && call.path === "/model/new",
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses to keep an existing router with wrong params", async () => {
+    env.routerModels = ["raiversed/free"];
+    models.push({
+      model_name: "raiversed/free",
+      litellm_params: { model: "openai/gpt-4o" },
+      model_info: { id: "deployment-existing" },
+    });
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /not the expected fail-closed auto-router/,
+    );
+  });
+
+  it("refuses an existing router whose tiers point elsewhere", async () => {
+    env.routerModels = ["raiversed/free"];
+    const params = routerDeploymentParams("raiversed/free");
+    const config = params.complexity_router_config as {
+      tiers: Record<string, string[]>;
+    };
+    config.tiers.SIMPLE = ["raiversed/unrouted"];
+    models.push({
+      model_name: "raiversed/free",
+      litellm_params: params,
+      model_info: { id: "deployment-existing" },
+    });
+    await expect(provisionRouterDeployments(env)).rejects.toThrow(
+      /tier SIMPLE does not point at the missing sentinel/,
+    );
   });
 
   it("fails loud when the gateway refuses a router deployment", async () => {

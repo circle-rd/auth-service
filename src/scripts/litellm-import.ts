@@ -3,16 +3,14 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { loadScriptEnv } from "./litellm-lib.js";
 import {
+  formatGatewayImportPlan,
   gatewayConfigSchema,
   importGatewayConfig,
   planGatewayImport,
 } from "./litellm-config-lib.js";
+import { parseScriptArgs } from "./script-args.js";
 
 const masterKeySchema = z.string().min(1);
-const args = process.argv.slice(2);
-const DRY_RUN = args.includes("--dry-run");
-const IN_PATH =
-  args.find((arg) => !arg.startsWith("--")) ?? "litellm-gateway-config.json";
 
 /**
  * One-shot: applies a declarative JSON file of models and access groups. Upserts
@@ -20,27 +18,23 @@ const IN_PATH =
  * it is safe to run after `litellm-provision` on every rebuild.
  */
 async function main(): Promise<void> {
+  const args = parseScriptArgs(process.argv.slice(2), {
+    flags: ["dry-run"],
+    maxPositionals: 1,
+  });
+  const dryRun = args.flags.has("dry-run");
+  const inPath = args.positionals[0] ?? "litellm-gateway-config.json";
   const env = loadScriptEnv();
   const masterKey = masterKeySchema.parse(env.LITELLM_MASTER_KEY);
   const config = gatewayConfigSchema.parse(
-    JSON.parse(readFileSync(IN_PATH, "utf8")),
+    JSON.parse(readFileSync(inPath, "utf8")),
   );
-  if (DRY_RUN) {
+  if (dryRun) {
     const plan = await planGatewayImport(
       { base: env.litellmUrl, masterKey },
       config,
     );
-    const creates = plan
-      .filter((a) => a.kind === "create")
-      .map((a) => a.model.model_name);
-    const updates = plan
-      .filter((a) => a.kind === "update")
-      .map((a) => a.model.model_name);
-    process.stdout.write(
-      `dry-run: ${creates.length} model(s) to create, ${updates.length} to update; no write performed\n` +
-        creates.map((name) => `  + ${name}\n`).join("") +
-        updates.map((name) => `  ~ ${name}\n`).join(""),
-    );
+    process.stdout.write(formatGatewayImportPlan(plan));
     return;
   }
   const report = await importGatewayConfig(

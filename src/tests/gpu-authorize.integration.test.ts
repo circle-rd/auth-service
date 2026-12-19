@@ -126,9 +126,18 @@ describe("gateway gpu authorize", () => {
 
   it("refuses the legacy pool body", async () => {
     const token = await userRelayToken(handle, owner, RELAY_URL);
-    const res = await authorizeCall({ token, pool: "team-a" });
+    const res = await authorizeCall({
+      token,
+      resource: NODE_URI,
+      pool: "team-a",
+    });
     expect(res.statusCode).toBe(400);
-    const body = res.json() as { error: { code: string } };
+    const body = res.json() as {
+      error: { code: string; details?: { formErrors?: string[] } };
+    };
     expect(body.error.code).toBe("APP_001");
+    expect(body.error.details?.formErrors).toEqual([
+      expect.stringContaining("pool"),
+    ]);
   });
 });

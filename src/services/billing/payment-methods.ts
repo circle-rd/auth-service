@@ -4,9 +4,11 @@ import { billingCustomers, billingPaymentMethods } from "../../db/schema.js";
 import type Stripe from "stripe";
 import { config } from "../../config.js";
 import { ERR } from "../../errors.js";
+import { logger } from "../../logger.js";
 import { stripe } from "../stripe.js";
 import { stripeIdOf } from "../stripe-ids.js";
 import type { OwnerType } from "../owners.js";
+import { disableAutoTopupForPaymentMethod } from "../wallet/auto-topup.js";
 import { notifyWalletChanged } from "../wallet/events.js";
 import { getOrCreateBillingCustomer } from "./customers.js";
 import { withQueryParam } from "./return-to.js";
@@ -189,12 +191,19 @@ export async function deleteSavedCard(
         typeof err === "object" && err !== null
           ? (err as { code?: unknown }).code
           : undefined;
-      if (code !== "resource_missing") throw ERR.BIL_004();
+      if (code !== "resource_missing") {
+        logger.warn(
+          { err: String(err), ownerType, ownerId },
+          "[billing] saved card detach failed",
+        );
+        throw ERR.BIL_004();
+      }
     }
   } else {
     throw ERR.BIL_001();
   }
   await forgetSavedCard(row.stripePaymentMethodId);
+  await disableAutoTopupForPaymentMethod(row.stripePaymentMethodId);
   return "deleted";
 }
 

@@ -29,7 +29,6 @@ async function confirmClear(): Promise<void> {
     await updateMyProfile({
       firstName: null,
       lastName: null,
-      username: null,
       phone: null,
       company: null,
       position: null,

@@ -1,4 +1,5 @@
 import { ERR } from "../../errors.js";
+import { RELAY_CLIENT_SLUG } from "../../scripts/litellm-lib.js";
 import {
   RESOURCE_PERMISSIONS,
   type ResourceAdapter,
@@ -91,7 +92,7 @@ export const BUILTIN_SCHEMES = [
     description: "A GPU node its owner shares through the reverse relay.",
     icon: "cpu",
     environmentFlag: "RESOURCE_SCHEMES_ENABLED",
-    validatorClientId: "gpu-relay",
+    validatorClientId: RELAY_CLIENT_SLUG,
     permissions: ["read"],
   },
 ] as const satisfies readonly BuiltinScheme[];

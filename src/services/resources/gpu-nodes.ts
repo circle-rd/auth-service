@@ -30,6 +30,31 @@ interface GpuNodeOwner {
   resourceName: string;
 }
 
+async function shareGpuNode(
+  resourceId: string,
+  ownerSub: string,
+  applicationSlugs: readonly string[],
+): Promise<void> {
+  for (const applicationSlug of applicationSlugs) {
+    try {
+      await createResourceGrant({
+        resourceId,
+        subjectType: "application",
+        subjectId: applicationSlug,
+        actorUserId: ownerSub,
+        permission: "read",
+      });
+    } catch (err) {
+      // The node is committed: failing here would make the relay retry, find
+      // the resource and never retry the grant. The owner can still share it.
+      logger.warn(
+        { err, resourceId, application: applicationSlug },
+        "[res] GPU node could not be shared with application",
+      );
+    }
+  }
+}
+
 /**
  * Adopt a resource that already holds the node URI. The URI is unique across
  * applications, so a resource owned by someone else, or declared outside the
@@ -49,10 +74,17 @@ async function adoptGpuNode(
   if (existing.status === "disabled") {
     throw ERR.RES_001("The GPU resource is disabled");
   }
-  const resource =
-    existing.status === "validated"
-      ? existing
-      : await markResourceValidated(existing.id);
+  if (existing.status === "validated") {
+    return {
+      resourceId: existing.id,
+      resourceUri: existing.uri,
+      resourceName: owner.resourceName,
+      created: false,
+    };
+  }
+  const autoShare = await listAutoShareApplicationSlugs();
+  const resource = await markResourceValidated(existing.id);
+  await shareGpuNode(resource.id, owner.ownerSub, autoShare);
   return {
     resourceId: resource.id,
     resourceUri: resource.uri,
@@ -91,6 +123,7 @@ export async function declareGpuNode(input: {
   const existing = await findResourceByUri(uri);
   if (existing) return adoptGpuNode(existing, owner);
 
+  const autoShare = await listAutoShareApplicationSlugs();
   await ensureCatalogueMember(input.ownerSub);
 
   let created: ResourceView;
@@ -112,26 +145,7 @@ export async function declareGpuNode(input: {
     return adoptGpuNode(winner, owner);
   }
   const resource = await markResourceValidated(created.id);
-
-  const autoShare = await listAutoShareApplicationSlugs();
-  for (const applicationSlug of autoShare) {
-    try {
-      await createResourceGrant({
-        resourceId: resource.id,
-        subjectType: "application",
-        subjectId: applicationSlug,
-        actorUserId: input.ownerSub,
-        permission: "read",
-      });
-    } catch (err) {
-      // The node is committed: failing here would make the relay retry, find
-      // the resource and never retry the grant. The owner can still share it.
-      logger.warn(
-        { err, resourceId: resource.id, application: applicationSlug },
-        "[res] GPU node could not be shared with application",
-      );
-    }
-  }
+  await shareGpuNode(resource.id, input.ownerSub, autoShare);
 
   return {
     resourceId: resource.id,

@@ -236,51 +236,55 @@ export async function joinTeam(
   token: string,
 ): Promise<TeamView> {
   const now = new Date();
-  const [target] = await db
-    .select({
-      id: organization.id,
-      name: organization.name,
-      slug: organization.slug,
-      logo: organization.logo,
-      public: organization.isPublic,
-      createdAt: organization.createdAt,
-    })
-    .from(teamInvitationTokens)
-    .innerJoin(
-      organization,
-      eq(organization.id, teamInvitationTokens.organizationId),
-    )
-    .where(
-      and(
-        eq(teamInvitationTokens.tokenHash, hashInvitationToken(token)),
-        isNull(teamInvitationTokens.revokedAt),
-        gt(teamInvitationTokens.expiresAt, now),
-        eq(organization.team, true),
-      ),
-    )
-    .limit(1);
-  if (!target) throw ERR.ORG_014();
-  if (await isTeamBanned(db, target.id, userId)) throw ERR.ORG_018();
+  const joined = await db.transaction(async (tx) => {
+    const [target] = await tx
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: organization.logo,
+        public: organization.isPublic,
+        createdAt: organization.createdAt,
+      })
+      .from(teamInvitationTokens)
+      .innerJoin(
+        organization,
+        eq(organization.id, teamInvitationTokens.organizationId),
+      )
+      .where(
+        and(
+          eq(teamInvitationTokens.tokenHash, hashInvitationToken(token)),
+          isNull(teamInvitationTokens.revokedAt),
+          gt(teamInvitationTokens.expiresAt, now),
+          eq(organization.team, true),
+        ),
+      )
+      .limit(1)
+      .for("update", { of: [organization] });
+    if (!target) throw ERR.ORG_014();
+    if (await isTeamBanned(tx, target.id, userId)) throw ERR.ORG_018();
 
-  const inserted = await db
-    .insert(member)
-    .values({
-      id: generateId(),
-      organizationId: target.id,
-      userId,
-      role: "member",
-      createdAt: now,
-    })
-    .onConflictDoNothing({ target: [member.organizationId, member.userId] })
-    .returning({ id: member.id });
-  if (inserted.length === 0) throw ERR.ORG_005();
+    const inserted = await tx
+      .insert(member)
+      .values({
+        id: generateId(),
+        organizationId: target.id,
+        userId,
+        role: "member",
+        createdAt: now,
+      })
+      .onConflictDoNothing({ target: [member.organizationId, member.userId] })
+      .returning({ id: member.id });
+    if (inserted.length === 0) throw ERR.ORG_005();
+    return target;
+  });
 
   publishEvent("organization.changed", [
     ADMIN_ROOM,
-    orgRoom(target.id),
+    orgRoom(joined.id),
     userRoom(userId),
   ]);
-  return { ...target, role: "member", team: true };
+  return { ...joined, role: "member", team: true };
 }
 
 /**

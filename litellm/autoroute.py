@@ -4,7 +4,8 @@ The resolver is an external service. This hook only knows prefixes, a URL and a
 shared secret: it normalises the request into human turns, passes the entitled
 ids with their gateway facts, and rewrites the model to the target the resolver
 picked. A resolver failure refuses the router name with 503 (RTR_003); explicit
-model names are untouched. The hook is disabled unless AUTOROUTE_URL is set.
+and entitled concrete model names are untouched. The hook is disabled unless
+AUTOROUTE_URL is set.
 
 The rewrite runs inside `custom_auth`, which LiteLLM calls before its own model
 allowlist and deployment selection (verified on 1.108.8, 1.108.9 and
@@ -262,7 +263,11 @@ async def maybe_rewrite(
     client: httpx.AsyncClient | None = None,
     now: float | None = None,
 ) -> None:
-    """Rewrite a router name to the concrete target before the allowlist check."""
+    """Rewrite a router name to the concrete target before the allowlist check.
+
+    An entitled concrete model is left untouched even when its id starts with a
+    router prefix.
+    """
     if not AUTOROUTE_ENABLED:
         return
     scope_body = request.scope.get("parsed_body") if hasattr(request, "scope") else None
@@ -272,13 +277,18 @@ async def maybe_rewrite(
     if not isinstance(body, Mapping):
         return
     model = body.get("model")
-    if not isinstance(model, str) or not is_router_name(model):
+    if not isinstance(model, str) or model in entitlements.models:
+        return
+    if not is_router_name(model):
         return
     try:
         turns, has_tools = extract_turns(body)
-    except Exception:
-        logger.warning("[autoroute] request body could not be normalised")
-        raise _unavailable() from None
+    except Exception as err:
+        logger.warning(
+            "[autoroute] request body could not be normalised: %s",
+            type(err).__name__,
+        )
+        raise _unavailable() from err
     if not turns:
         raise ProxyException(
             message="The request has no message to route",
@@ -302,9 +312,12 @@ async def maybe_rewrite(
         raise _unavailable()
     try:
         rewrite_request_model(body, request, decision.target)
-    except Exception:
-        logger.warning("[autoroute] request model could not be rewritten")
-        raise _unavailable() from None
+    except Exception as err:
+        logger.warning(
+            "[autoroute] request model could not be rewritten: %s",
+            type(err).__name__,
+        )
+        raise _unavailable() from err
     logger.info(
         "[autoroute] router=%s target=%s complexity=%s",
         model,

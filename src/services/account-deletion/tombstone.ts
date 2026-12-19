@@ -107,12 +107,30 @@ export async function pseudonymizeUserReferences(
       ),
     );
   await tx
+    .update(resourceAccessEvents)
+    .set({ ownerId: tombstone })
+    .where(
+      and(
+        eq(resourceAccessEvents.ownerType, "user"),
+        eq(resourceAccessEvents.ownerId, userId),
+      ),
+    );
+  await tx
     .update(resourceUsageRecords)
     .set({ subjectId: tombstone })
     .where(
       and(
         eq(resourceUsageRecords.subjectType, "user"),
         eq(resourceUsageRecords.subjectId, userId),
+      ),
+    );
+  await tx
+    .update(resourceUsageRecords)
+    .set({ ownerId: tombstone })
+    .where(
+      and(
+        eq(resourceUsageRecords.ownerType, "user"),
+        eq(resourceUsageRecords.ownerId, userId),
       ),
     );
   await tx

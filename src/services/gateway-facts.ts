@@ -5,7 +5,7 @@ import { gatewayObjects, resourceGatewayLinks } from "../db/gateway-schema.js";
 import { logger } from "../logger.js";
 import { storedPricingOf } from "./model-pricing.js";
 
-const MAX_RESOURCES = 500;
+const FACTS_BATCH_SIZE = 500;
 
 const supportsSchema = z
   .object({
@@ -128,31 +128,33 @@ export async function listGatewayFactsForResources(
 ): Promise<Map<string, ResourceGatewayFacts>> {
   const facts = new Map<string, ResourceGatewayFacts>();
   if (resourceIds.length === 0) return facts;
-  const rows = await db
-    .select({
-      resourceId: resourceGatewayLinks.resourceId,
-      metadata: gatewayObjects.metadata,
-    })
-    .from(resourceGatewayLinks)
-    .innerJoin(
-      gatewayObjects,
-      eq(resourceGatewayLinks.gatewayObjectId, gatewayObjects.id),
-    )
-    .where(
-      and(
-        inArray(resourceGatewayLinks.resourceId, [
-          ...resourceIds.slice(0, MAX_RESOURCES),
-        ]),
-        eq(gatewayObjects.kind, "model"),
-        eq(gatewayObjects.isActive, true),
-      ),
-    );
-  for (const row of rows) {
-    const entry = gatewayFactsFromMetadata(row.metadata, {
-      resourceId: row.resourceId,
-    });
-    if (entry === null) continue;
-    facts.set(row.resourceId, entry);
+  const uniqueIds = [...new Set(resourceIds)];
+  for (let start = 0; start < uniqueIds.length; start += FACTS_BATCH_SIZE) {
+    const batch = uniqueIds.slice(start, start + FACTS_BATCH_SIZE);
+    const rows = await db
+      .select({
+        resourceId: resourceGatewayLinks.resourceId,
+        metadata: gatewayObjects.metadata,
+      })
+      .from(resourceGatewayLinks)
+      .innerJoin(
+        gatewayObjects,
+        eq(resourceGatewayLinks.gatewayObjectId, gatewayObjects.id),
+      )
+      .where(
+        and(
+          inArray(resourceGatewayLinks.resourceId, batch),
+          eq(gatewayObjects.kind, "model"),
+          eq(gatewayObjects.isActive, true),
+        ),
+      );
+    for (const row of rows) {
+      const entry = gatewayFactsFromMetadata(row.metadata, {
+        resourceId: row.resourceId,
+      });
+      if (entry === null) continue;
+      facts.set(row.resourceId, entry);
+    }
   }
   return facts;
 }

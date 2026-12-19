@@ -10,7 +10,7 @@ import {
 import { applications } from "../db/schema.js";
 import { logger } from "../logger.js";
 import { invalidateAudiencesCache } from "./oauth-tokens.js";
-import { enableSchemeForApplication } from "./resources/scheme-service.js";
+import { enableSchemeForApplicationOnce } from "./resources/scheme-service.js";
 
 export const GPU_SDK_SCOPES = [
   "openid",
@@ -56,12 +56,6 @@ export async function ensureGpuSdkClient(): Promise<void> {
       `[bootstrap] GPU_APPLICATION_SLUG "${applicationSlug}" is not a registered application`,
     );
   }
-  if (!app.allowedResources.includes(relayUrl)) {
-    await db
-      .update(applications)
-      .set({ allowedResources: [...app.allowedResources, relayUrl] })
-      .where(eq(applications.id, app.id));
-  }
 
   const [existingClient] = await db
     .select({ metadata: oauthClient.metadata })
@@ -89,6 +83,12 @@ export async function ensureGpuSdkClient(): Promise<void> {
     throw new Error(
       `[bootstrap] ${clientId} is already the slug of another application`,
     );
+  }
+  if (!existingClient && !app.allowedResources.includes(relayUrl)) {
+    await db
+      .update(applications)
+      .set({ allowedResources: [...app.allowedResources, relayUrl] })
+      .where(eq(applications.id, app.id));
   }
 
   await db
@@ -146,7 +146,7 @@ export async function ensureGpuSdkClient(): Promise<void> {
     .values({ id: generateId(), clientId, resourceId: relayUrl })
     .onConflictDoNothing();
 
-  await enableSchemeForApplication(app.id, "gpu");
+  await enableSchemeForApplicationOnce(app.id, "gpu");
 
   invalidateAudiencesCache();
   logger.info(

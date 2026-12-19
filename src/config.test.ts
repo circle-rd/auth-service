@@ -270,6 +270,8 @@ describe("config gateway routers", () => {
   it("parses the configured router models and owning application", async () => {
     const config = await loadConfig({
       NODE_ENV: "test",
+      RESOURCE_SHARING_ENABLED: "true",
+      RESOURCE_SCHEMES_ENABLED: "llm",
       GATEWAY_ROUTER_MODELS: "acme/free, acme/efficient, acme/free",
       GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
     });
@@ -281,20 +283,69 @@ describe("config gateway routers", () => {
   });
 
   it("rejects router models without the owning application slug or namespace", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(process, "exit").mockImplementation((() => {
+    vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
       throw new Error("exit");
     }) as never);
     await expect(
-      loadConfig({ NODE_ENV: "test", GATEWAY_ROUTER_MODELS: "acme/free" }),
+      loadConfig({
+        NODE_ENV: "test",
+        RESOURCE_SHARING_ENABLED: "true",
+        RESOURCE_SCHEMES_ENABLED: "llm",
+        GATEWAY_ROUTER_MODELS: "acme/free",
+      }),
     ).rejects.toThrow("exit");
     await expect(
       loadConfig({
         NODE_ENV: "test",
+        RESOURCE_SHARING_ENABLED: "true",
+        RESOURCE_SCHEMES_ENABLED: "llm",
         GATEWAY_ROUTER_MODELS: "other/free",
         GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
       }),
     ).rejects.toThrow("exit");
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("rejects router models when resource sharing is off", async () => {
+    const error = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as never);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
+    await expect(
+      loadConfig({
+        NODE_ENV: "test",
+        RESOURCE_SCHEMES_ENABLED: "llm",
+        GATEWAY_ROUTER_MODELS: "acme/free",
+        GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
+      }),
+    ).rejects.toThrow("exit");
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error.mock.calls.flat().join(" ")).toContain(
+      "RESOURCE_SHARING_ENABLED",
+    );
+  });
+
+  it("rejects router models when the llm scheme is not enabled", async () => {
+    const error = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as never);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
+      throw new Error("exit");
+    }) as never);
+    await expect(
+      loadConfig({
+        NODE_ENV: "test",
+        RESOURCE_SHARING_ENABLED: "true",
+        RESOURCE_SCHEMES_ENABLED: "agent",
+        GATEWAY_ROUTER_MODELS: "acme/free",
+        GATEWAY_ROUTER_APPLICATION_SLUG: "acme",
+      }),
+    ).rejects.toThrow("exit");
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error.mock.calls.flat().join(" ")).toContain("llm");
   });
 });
 
@@ -307,8 +358,10 @@ describe("config GPU pool", () => {
   });
 
   it("refuses an incomplete GPU configuration when the gpu scheme is enabled", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(process, "exit").mockImplementation((() => {
+    const error = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as never);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
       throw new Error("exit");
     }) as never);
     await expect(
@@ -318,8 +371,13 @@ describe("config GPU pool", () => {
         RESOURCE_SCHEMES_ENABLED: "llm,gpu",
         GPU_RELAY_URL: "https://relay.example",
         OAUTH_DEVICE_GRANT_ENABLED: "true",
+        REVERSE_AGENT_RESOURCE: "https://relay.example",
       }),
     ).rejects.toThrow("exit");
+    expect(exit).toHaveBeenCalledWith(1);
+    const output = error.mock.calls.flat().join(" ");
+    expect(output).toContain("GPU_SDK_CLIENT_ID");
+    expect(output).toContain("GPU_APPLICATION_SLUG");
   });
 
   it("parses a complete GPU configuration", async () => {

@@ -226,6 +226,28 @@ export async function enableSchemeForApplication(
     });
 }
 
+/**
+ * Enable a scheme for an application only when it has never been configured.
+ * An existing row, enabled or deliberately disabled by an admin, is untouched.
+ */
+export async function enableSchemeForApplicationOnce(
+  applicationId: string,
+  scheme: string,
+): Promise<void> {
+  const [existing] = await db
+    .select({ enabled: applicationSchemes.enabled })
+    .from(applicationSchemes)
+    .where(
+      and(
+        eq(applicationSchemes.applicationId, applicationId),
+        eq(applicationSchemes.scheme, scheme),
+      ),
+    )
+    .limit(1);
+  if (existing) return;
+  await enableSchemeForApplication(applicationId, scheme);
+}
+
 export async function disableSchemeForApplication(
   applicationId: string,
   scheme: string,

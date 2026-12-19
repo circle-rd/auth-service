@@ -497,6 +497,20 @@ const envSchema = z
         });
       }
     }
+    if (routerModels.length > 0 && !data.RESOURCE_SHARING_ENABLED) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["GATEWAY_ROUTER_MODELS"],
+        message: "requires RESOURCE_SHARING_ENABLED",
+      });
+    }
+    if (routerModels.length > 0 && !enabledSchemes.includes("llm")) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESOURCE_SCHEMES_ENABLED"],
+        message: "the llm scheme is required when GATEWAY_ROUTER_MODELS is set",
+      });
+    }
     if (enabledSchemes.includes("gpu") && !data.RESOURCE_SHARING_ENABLED) {
       ctx.addIssue({
         code: "custom",

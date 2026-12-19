@@ -2,7 +2,7 @@ name: Strix — Security audit
 
 # Read-only white-box audit of this repository. Does not gate merges (ci.yml
 # stays untouched); findings are uploaded as artifacts and the job exits
-# non-zero only when `fail_on` selects a severity that was found.
+# non-zero when Strix fails or a finding at/above `fail_on` is found.
 on:
   schedule:
     - cron: "17 3 * * 1" # Mondays 03:17 UTC
@@ -43,26 +43,78 @@ jobs:
           fetch-depth: 0
 
       - name: Install Strix
-        run: curl -sSL https://strix.ai/install | bash
+        env:
+          STRIX_VERSION: "1.8.1"
+          STRIX_SHA256: "22ba281c08ed12191555896fdaa83477b6530623039b3cbbc8f8e954b7c6b2bc"
+        run: |
+          set -euo pipefail
+          target="strix-${STRIX_VERSION}-linux-x86_64"
+          archive="${target}.tar.gz"
+          curl -fsSL -o "/tmp/${archive}" \
+            "https://github.com/usestrix/strix/releases/download/v${STRIX_VERSION}/${archive}"
+          echo "${STRIX_SHA256}  /tmp/${archive}" | sha256sum -c -
+          tar -xzf "/tmp/${archive}" -C /tmp
+          install -D -m 0755 "/tmp/${target}" "$HOME/.local/bin/strix"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run audit
         id: strix
         env:
-          # vars.STRIX_LLM e.g. "openai/deepseek-4.1-flash-1214" (or
-          # "openai/raiversed/efficient" once its tool-calling is validated).
-          STRIX_LLM: ${{ vars.STRIX_LLM || 'openai/raiversed/efficient' }}
+          # vars.STRIX_LLM e.g. "openai/deepseek-4.1-flash-1214"; must name a
+          # model validated for tool calling.
+          STRIX_LLM: ${{ vars.STRIX_LLM }}
           LLM_API_BASE: ${{ vars.LLM_API_BASE || 'https://llm.circle-cyber.com/v1' }}
           LLM_API_KEY: ${{ secrets.CIRCLE_LLM_KEY }}
           STRIX_API_TYPE: chat_completions
           STRIX_TELEMETRY: "0"
+          SCAN_MODE: ${{ inputs.scan_mode || 'standard' }}
+          FAIL_ON: ${{ github.event_name == 'schedule' && 'high' || inputs.fail_on }}
+          MAX_BUDGET: ${{ inputs.max_budget || '25' }}
         run: |
+          set -euo pipefail
+          if [ -z "$STRIX_LLM" ]; then
+            echo "::error::vars.STRIX_LLM is not configured; set a tool-calling model before running the Strix audit."
+            exit 1
+          fi
+          case "$SCAN_MODE" in
+            quick|standard|deep) ;;
+            *) echo "::error::Invalid scan_mode: $SCAN_MODE"; exit 1 ;;
+          esac
+          case "$FAIL_ON" in
+            ""|critical|high|medium|low) ;;
+            *) echo "::error::Invalid fail_on: $FAIL_ON"; exit 1 ;;
+          esac
+          if ! [[ "$MAX_BUDGET" =~ ^[0-9]+(\.[0-9]+)?$ ]] || [[ "$MAX_BUDGET" =~ ^0+(\.0+)?$ ]]; then
+            echo "::error::Invalid max_budget: $MAX_BUDGET (expected a positive decimal number)"
+            exit 1
+          fi
+          args=(
+            -n
+            --target .
+            --scope-mode full
+            --scan-mode "$SCAN_MODE"
+            --instruction-file .github/strix/audit-instructions.md
+            --max-budget "$MAX_BUDGET"
+          )
+          if [ -n "$FAIL_ON" ]; then
+            args+=(--fail-on "$FAIL_ON")
+          fi
           set +e
-          strix -n --target . --scope-mode full \
-            --scan-mode "${{ inputs.scan_mode || 'standard' }}" \
-            --instruction-file .github/strix/audit-instructions.md \
-            --max-budget "${{ inputs.max_budget || '25' }}"
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          exit 0
+          strix "${args[@]}"
+          code=$?
+          set -e
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          case "$code" in
+            0) exit 0 ;;
+            2)
+              echo "Findings reported (fail_on=${FAIL_ON:-any}). See the uploaded artifact."
+              exit 0
+              ;;
+            *)
+              echo "::error::Strix failed with exit code ${code}"
+              exit 1
+              ;;
+          esac
 
       - name: Upload report
         if: always()
@@ -75,14 +127,21 @@ jobs:
 
       - name: Gate on severity
         if: inputs.fail_on != '' || github.event_name == 'schedule'
+        env:
+          FAIL_ON: ${{ inputs.fail_on }}
+          EXIT_CODE: ${{ steps.strix.outputs.exit_code }}
         run: |
-          code="${{ steps.strix.outputs.exit_code }}"
-          echo "strix exit code: $code"
-          # 1 = fatal error; 2 = findings. On scheduled runs default to high.
-          threshold="${{ inputs.fail_on }}"
-          [ -z "$threshold" ] && threshold="high"
-          if [ "$code" = "1" ]; then exit 1; fi
-          if [ "$code" = "2" ]; then
-            echo "Findings reported (fail_on=$threshold). See the uploaded artifact."
-            exit 2
-          fi
+          set -euo pipefail
+          echo "strix exit code: ${EXIT_CODE:-<empty>}"
+          threshold="${FAIL_ON:-high}"
+          case "$EXIT_CODE" in
+            0) exit 0 ;;
+            2)
+              echo "Findings reported (fail_on=$threshold). See the uploaded artifact."
+              exit 2
+              ;;
+            *)
+              echo "::error::Strix did not complete successfully (exit code: ${EXIT_CODE:-<empty>})"
+              exit 1
+              ;;
+          esac

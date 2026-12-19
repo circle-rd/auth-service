@@ -30,14 +30,16 @@ export const WALLET_SCOPES = [
 
 /** Confidential machine application reverse-relay uses to announce model changes. */
 export const RELAY_CLIENT_SLUG = "reverse-relay";
-// The same relay terminates GPU tunnels and bills GPU jobs, so it also needs the
-// GPU decision routes and the wallet.
+// The same relay terminates GPU tunnels, bills GPU jobs and reports their gross
+// usage, so it also needs the GPU decision routes, usage ingestion and the
+// wallet debit.
 export const RELAY_SCOPES = [
   "gateway:inventory:sync",
   "gateway:gpu:authorize",
   "gateway:gpu:attach",
   "resources:read",
-  "wallet:read",
+  "resources:validate",
+  "resources:usage:write",
   "wallet:debit",
 ];
 

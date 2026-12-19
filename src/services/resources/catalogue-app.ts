@@ -26,7 +26,10 @@ export async function ensureCatalogueMember(userId: string): Promise<string> {
   await db
     .insert(userApplications)
     .values({ userId, applicationId: catalogueId, isActive: true })
-    .onConflictDoNothing();
+    .onConflictDoUpdate({
+      target: [userApplications.userId, userApplications.applicationId],
+      set: { isActive: true },
+    });
   return catalogueId;
 }
 

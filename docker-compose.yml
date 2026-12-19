@@ -440,6 +440,7 @@ services:
       RELAY_INVENTORY_RELAY_ID: ${RELAY_INVENTORY_RELAY_ID:-relay-eu-1}
       RELAY_GPU_CLIENT_ID: ${RELAY_GPU_CLIENT_ID:-reverse-relay}
       RELAY_GPU_CLIENT_SECRET_FILE: /run/relay-secrets/catalogue-secret
+      RELAY_GPU_SCOPE: gpu:serve
       RELAY_GPU_TOPUP_URL: ${RELAY_GPU_TOPUP_URL:-}
       RELAY_GPU_MAX_PER_USER: ${RELAY_GPU_MAX_PER_USER:-2}
       RELAY_GPU_MAX_QUEUE: ${RELAY_GPU_MAX_QUEUE:-64}
@@ -467,6 +468,8 @@ services:
     depends_on:
       litellm:
         condition: service_healthy
+      litellm-provision:
+        condition: service_completed_successfully
       litellm-setup:
         condition: service_completed_successfully
 

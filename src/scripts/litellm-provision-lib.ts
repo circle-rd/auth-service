@@ -1,6 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
+import {
+  routerDeploymentParams,
+  routerParamsMismatch,
+  routerSentinelFor,
+} from "./litellm-router-lib.js";
 
 /**
  * Gateway user that owns the inventory key. It is a read-only administrator:
@@ -190,6 +195,7 @@ const modelInfoSchema = z
       z
         .object({
           model_name: z.string(),
+          litellm_params: z.record(z.string(), z.unknown()).optional(),
           model_info: z.object({ id: z.string().min(1) }).optional(),
         })
         .passthrough(),
@@ -199,6 +205,7 @@ const modelInfoSchema = z
 
 interface ModelInfoEntry {
   model_name: string;
+  litellm_params?: Record<string, unknown>;
   model_info?: { id: string };
 }
 
@@ -409,32 +416,10 @@ export async function provisionRelayKey(
  * The configured routers exist as LiteLLM auto-router deployments so they show
  * up in `/v1/models` for entitled keys. The routing hook rewrites the name
  * before deployment selection, so the deployment is never reached for a
- * rewritten request. Every complexity tier points at a sentinel in the router's
- * namespace that resolves to nothing: a call that bypasses the hook fails
- * closed instead of routing on LiteLLM's default tier models (which would
- * ignore the caller's entitlements).
+ * rewritten request. Every complexity tier points at a verified-missing
+ * sentinel: a call that bypasses the hook fails closed instead of routing on
+ * LiteLLM's default tier models (which would ignore caller entitlements).
  */
-function unroutedModelFor(model: string): string {
-  const slash = model.lastIndexOf("/");
-  return slash > 0
-    ? `${model.slice(0, slash)}/unrouted`
-    : "__router_unrouted__";
-}
-
-function routerDeploymentParams(model: string): Record<string, unknown> {
-  const sentinel = unroutedModelFor(model);
-  const tiers = {
-    SIMPLE: [sentinel],
-    MEDIUM: [sentinel],
-    COMPLEX: [sentinel],
-    REASONING: [sentinel],
-  };
-  return {
-    model: "auto_router/complexity_router",
-    complexity_router_config: { tiers },
-  };
-}
-
 export interface RouterDeploymentOutcome {
   created: string[];
   kept: string[];
@@ -442,8 +427,8 @@ export interface RouterDeploymentOutcome {
 
 /**
  * Make sure the configured router deployments exist in the gateway. Existing
- * ones are left untouched; nothing runs when no router is configured.
- * Idempotent.
+ * deployments are kept only when they match the expected fail-closed shape;
+ * nothing runs when no router is configured. Idempotent.
  */
 export async function provisionRouterDeployments(
   env: ProvisionEnv,
@@ -454,11 +439,38 @@ export async function provisionRouterDeployments(
   if (entries === null) {
     throw new Error("gateway model list unavailable");
   }
-  const existing = new Set(entries.map((entry) => entry.model_name));
+  const entriesByName = new Map<string, ModelInfoEntry[]>();
+  for (const entry of entries) {
+    const existing = entriesByName.get(entry.model_name);
+    if (existing) existing.push(entry);
+    else entriesByName.set(entry.model_name, [entry]);
+  }
+  const configured = new Set(env.routerModels);
+  for (const model of env.routerModels) {
+    const sentinel = routerSentinelFor(model);
+    if (entriesByName.has(sentinel) || configured.has(sentinel)) {
+      throw new Error(
+        `router sentinel '${sentinel}' for '${model}' already exists in the gateway; refusing to create the auto-router`,
+      );
+    }
+  }
   const created: string[] = [];
   const kept: string[] = [];
   for (const model of env.routerModels) {
-    if (existing.has(model)) {
+    const matches = entriesByName.get(model) ?? [];
+    if (matches.length > 1) {
+      throw new Error(
+        `router deployment '${model}' has ${matches.length} gateway entries; expected at most one`,
+      );
+    }
+    const existing = matches[0];
+    if (existing) {
+      const mismatch = routerParamsMismatch(model, existing.litellm_params);
+      if (mismatch !== null) {
+        throw new Error(
+          `router deployment '${model}' is not the expected fail-closed auto-router (${mismatch})`,
+        );
+      }
       kept.push(model);
       continue;
     }

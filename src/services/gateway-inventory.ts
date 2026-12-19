@@ -10,6 +10,7 @@ import {
   gatewayFactsFromMetadata,
   type ResourceGatewayFacts,
 } from "./gateway-facts.js";
+import { storedPricingOf } from "./model-pricing.js";
 import { syncAndAnnounce } from "./gateway-inventory-sync.js";
 import { listAccessibleResources } from "./resources/access.js";
 import type { CallerApplication } from "./resources/application-scope.js";
@@ -226,12 +227,15 @@ export async function listGatewayEntitlements(
 
   // Configured gateway routers are offered as soon as one reachable model
   // costs nothing (free or unpriced); they are listed through the same model
-  // list and never count as that free model. The routing hook rewrites them
-  // before the allowlist check.
+  // list and never count as that free model. Stale pricing is unknown, not
+  // free. The routing hook rewrites them before the allowlist check.
   const routerModels = config.resources.routerModels;
   const hasFreeOrUnpricedModel = [...models].some((model) => {
     const facts = gatewayFacts[model];
-    return facts === undefined || facts.pricing === null || facts.pricing.free;
+    if (facts === undefined || facts.pricing === null) return true;
+    if (!facts.pricing.free) return false;
+    const stored = storedPricingOf(modelMetadata.get(model) ?? {});
+    return stored !== null && !stored.stale;
   });
 
   return {

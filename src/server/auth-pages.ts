@@ -17,10 +17,23 @@ import {
 import { deviceCode } from "../db/auth-schema.js";
 import { db } from "../db/index.js";
 import { eq } from "drizzle-orm";
-import { loadApplicationForClient } from "../services/client-application.js";
+import {
+  loadApplicationForClient,
+  resolveApplicationForClient,
+  type ClientApplicationResolution,
+} from "../services/client-application.js";
 import type { SpaFallback } from "./spa.js";
 import { safeRelativePath } from "../services/safe-url.js";
 import { applicationBranding } from "../services/app-branding.js";
+
+function templateSlugOf(
+  clientId: string,
+  resolution: ClientApplicationResolution,
+): string | null {
+  if (resolution.kind === "resolved") return resolution.application.slug;
+  if (resolution.kind === "unlinked") return clientId;
+  return null;
+}
 
 export function registerAuthPages(
   fastify: FastifyInstance,
@@ -70,9 +83,10 @@ export function registerAuthPages(
       let socialProviders: string[] = [];
       let demoMode = false;
       if (appSlug) {
-        const app = await loadApplicationForClient(appSlug);
-        if (app) {
-          templateSlug = app.slug;
+        const resolution = await resolveApplicationForClient(appSlug);
+        templateSlug = templateSlugOf(appSlug, resolution);
+        if (resolution.kind === "resolved") {
+          const app = resolution.application;
           allowRegister = app.allowRegister;
           demoMode = app.demoMode;
           socialProviders = socialProvidersFor(app.enabledSocialProviders);
@@ -150,7 +164,7 @@ export function registerAuthPages(
             logoUrl: config.appLogoUrl ?? "",
             logoDarkUrl: config.appLogoDarkUrl ?? "",
           },
-          templateSlug ?? (appSlug || null),
+          templateSlug,
           config.templatesDir,
         );
         return reply
@@ -158,12 +172,7 @@ export function registerAuthPages(
           .header("content-type", "text/html; charset=utf-8")
           .send(html);
       } catch (err) {
-        return sendSpaFallback(
-          reply,
-          page,
-          templateSlug ?? (appSlug || null),
-          err,
-        );
+        return sendSpaFallback(reply, page, templateSlug, err);
       }
     });
   }
@@ -178,8 +187,6 @@ export function registerAuthPages(
   fastify.get("/error", async (req, reply) => {
     const query = req.query as Record<string, string>;
     const appSlug = typeof query.client_id === "string" ? query.client_id : "";
-    const errorApp = appSlug ? await loadApplicationForClient(appSlug) : null;
-    const errorSlug = errorApp?.slug ?? (appSlug || null);
     const errorCode = typeof query.error === "string" ? query.error : "";
     const errorDescription =
       typeof query.error_description === "string"
@@ -196,7 +203,14 @@ export function registerAuthPages(
       return reply.callNotFound();
     }
 
+    let errorSlug: string | null = null;
     try {
+      if (appSlug) {
+        errorSlug = templateSlugOf(
+          appSlug,
+          await resolveApplicationForClient(appSlug),
+        );
+      }
       const html = renderAuthPage(
         "error",
         {

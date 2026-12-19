@@ -136,6 +136,7 @@ describe("gateway entitlements by token introspection", () => {
       "gateway:entitlements:read",
     );
     expect(mockVerifyBearer).toHaveBeenCalledWith(TOKEN);
+    expect(mockLoadApp).toHaveBeenCalledWith("sdk-client");
     expect(mockListEntitlements).toHaveBeenCalledWith(
       "user_abc",
       { id: APP_ID, slug: "consumer-app" },

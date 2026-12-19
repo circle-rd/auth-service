@@ -605,9 +605,9 @@ export const teamMemberBans = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    bannedBy: text("banned_by")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
+    bannedBy: text("banned_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

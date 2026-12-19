@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { resourceGrants, resources } from "../../db/resource-schema.js";
 import { logger } from "../../logger.js";
@@ -12,7 +12,6 @@ import { loadSharingApplicationBySlug } from "./application-scope.js";
 import { insertResourceGrant } from "./grants.js";
 import { createResource, markResourceValidated } from "./registry.js";
 import { isSchemeEnabledForApplication } from "./scheme-service.js";
-import type { ResourceSubjectType } from "./types.js";
 
 export const CATALOGUE_SYNC_ACTOR = "system:llm-catalogue-sync";
 const LLM_URI_PREFIX = "llm://";
@@ -34,34 +33,13 @@ export interface CatalogueSyncReport {
   grantsAdded: number;
 }
 
-interface Subject {
-  subjectType: ResourceSubjectType;
-  subjectId: string | null;
-}
-
-/**
- * The grants every gateway model receives: `everyone` (any account), plus an
- * application grant to each application that takes relay models. Without the
- * application grant a consuming application cannot reach an application-owned
- * resource, whatever the account is entitled to.
- */
-function subjectsFor(shares: readonly string[]): Subject[] {
-  return [
-    { subjectType: "everyone", subjectId: null },
-    ...shares.map((slug) => ({
-      subjectType: "application" as const,
-      subjectId: slug,
-    })),
-  ];
-}
-
 /**
  * A subject that already has any grant row (active, expired or revoked) is not
  * granted again: a revocation is a decision, and a re-run must not undo it.
  */
-async function hasGrantRow(
+async function hasApplicationGrant(
   resourceId: string,
-  subject: Subject,
+  applicationSlug: string,
 ): Promise<boolean> {
   const [row] = await db
     .select({ id: resourceGrants.id })
@@ -69,33 +47,43 @@ async function hasGrantRow(
     .where(
       and(
         eq(resourceGrants.resourceId, resourceId),
-        eq(resourceGrants.subjectType, subject.subjectType),
-        subject.subjectId === null
-          ? isNull(resourceGrants.subjectId)
-          : eq(resourceGrants.subjectId, subject.subjectId),
+        eq(resourceGrants.subjectType, "application"),
+        eq(resourceGrants.subjectId, applicationSlug),
       ),
     )
     .limit(1);
   return row !== undefined;
 }
 
+/**
+ * Grant each share target application. No `everyone` grant is created: it only
+ * covers active members of the hidden catalogue application, and no ordinary
+ * account is enrolled there.
+ */
 async function ensureShares(
   resourceId: string,
   shares: readonly string[],
 ): Promise<number> {
   let added = 0;
-  for (const subject of subjectsFor(shares)) {
-    if (await hasGrantRow(resourceId, subject)) continue;
+  for (const slug of shares) {
+    if (await hasApplicationGrant(resourceId, slug)) continue;
     await insertResourceGrant({
       resourceId,
-      subjectType: subject.subjectType,
-      subjectId: subject.subjectId,
+      subjectType: "application",
+      subjectId: slug,
       createdBy: CATALOGUE_SYNC_ACTOR,
       permission: "read",
     });
     added += 1;
   }
   return added;
+}
+
+async function markListed(resourceId: string): Promise<void> {
+  await db
+    .update(resources)
+    .set({ listed: true, updatedAt: new Date() })
+    .where(eq(resources.id, resourceId));
 }
 
 async function validateAndShare(
@@ -106,20 +94,23 @@ async function validateAndShare(
   const linked = await linkResourceToGatewayObject(resource);
   if (!linked) return { linked: false, added: 0 };
   await markResourceValidated(resource.id);
-  if (listed) {
-    await db
-      .update(resources)
-      .set({ listed: true, updatedAt: new Date() })
-      .where(eq(resources.id, resource.id));
-  }
+  if (listed) await markListed(resource.id);
   return { linked: true, added: await ensureShares(resource.id, shares) };
 }
 
-/** Every requested slug must be an active application with resource sharing enabled. */
+/**
+ * Every requested slug must be another active application with resource sharing
+ * and the `llm` scheme enabled.
+ */
 async function sharingApplicationSlugs(
   requested: readonly string[],
 ): Promise<string[]> {
   const unique = [...new Set(requested)];
+  if (unique.includes(CATALOGUE_SLUG)) {
+    throw new Error(
+      `the catalogue application cannot be a share target: ${CATALOGUE_SLUG}`,
+    );
+  }
   const resolved = await Promise.all(
     unique.map((slug) => loadSharingApplicationBySlug(slug)),
   );
@@ -127,6 +118,18 @@ async function sharingApplicationSlugs(
   if (missing.length > 0) {
     throw new Error(
       `share target(s) not active with resource sharing: ${missing.join(", ")}`,
+    );
+  }
+  const llmEnabled = await Promise.all(
+    resolved.map(
+      async (app) =>
+        app !== null && (await isSchemeEnabledForApplication(app.id, "llm")),
+    ),
+  );
+  const missingScheme = unique.filter((_, index) => !llmEnabled[index]);
+  if (missingScheme.length > 0) {
+    throw new Error(
+      `the llm scheme is not enabled for share target(s): ${missingScheme.join(", ")}`,
     );
   }
   return unique;
@@ -238,6 +241,7 @@ async function applyAction(
   const row = byUri.get(action.uri);
   if (!row) return;
   if (row.status === "validated") {
+    if (options.listed) await markListed(row.id);
     report.grantsAdded += await ensureShares(row.id, shares);
     return;
   }

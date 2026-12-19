@@ -1,7 +1,11 @@
 import { and, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { member, user as userTable } from "../../db/auth-schema.js";
-import { userApplications, userSubscriptions } from "../../db/schema.js";
+import {
+  applications,
+  userApplications,
+  userSubscriptions,
+} from "../../db/schema.js";
 
 /**
  * What the resource decision needs to know about a person, read from the
@@ -72,6 +76,21 @@ export async function listOrganizationIds(userId: string): Promise<string[]> {
   return rows.flatMap((row) =>
     row.organizationId ? [row.organizationId] : [],
   );
+}
+
+/** Applications that opted in to receive every newly declared relay resource. */
+export async function listAutoShareApplicationSlugs(): Promise<string[]> {
+  const rows = await db
+    .select({ slug: applications.slug })
+    .from(applications)
+    .where(
+      and(
+        eq(applications.autoShareRelayModels, true),
+        eq(applications.resourceSharingEnabled, true),
+        eq(applications.isActive, true),
+      ),
+    );
+  return rows.map((row) => row.slug);
 }
 
 /** Plans the person holds in each of `applicationIds`, by application. */

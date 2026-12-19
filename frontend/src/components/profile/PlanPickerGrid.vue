@@ -13,15 +13,16 @@ defineProps<{
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 function formatPrice(amount: string, currency: string): string {
-  return formatMinorAmount(Number(amount), currency, { minimumFractionDigits: 2 });
+  return formatMinorAmount(Number(amount), currency, { locale: locale.value, minimumFractionDigits: 2 });
 }
 
 function priceLabel(price: UserSubscriptionPlan['prices'][number]): string {
   const amount = formatPrice(price.amount, price.currency);
   if (price.billingType === 'metered') return `${amount} / ${price.unit ?? ''}`;
+  if (price.interval === 'one_time') return `${amount} · ${t('appDetail.one_time')}`;
   return `${amount} / ${price.interval}`;
 }
 
@@ -53,7 +54,7 @@ function select(planId: string) {
       <div class="flex flex-wrap items-start justify-between gap-2">
         <p class="min-w-0 break-words text-sm font-semibold text-surface-200 capitalize">{{ plan.name }}</p>
         <div class="flex flex-wrap items-center gap-1.5">
-          <BaseBadge v-if="plan.isDefault" variant="primary" size="sm">default</BaseBadge>
+          <BaseBadge v-if="plan.isDefault" variant="primary" size="sm">{{ t('appDetail.defaultBadge') }}</BaseBadge>
           <BaseBadge v-if="currentPlanId === plan.id" variant="success" size="sm">{{ t('profile.planCurrent') }}</BaseBadge>
         </div>
       </div>

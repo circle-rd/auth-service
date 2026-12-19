@@ -127,8 +127,22 @@ describe("gpuApp SDK device flow", () => {
     const [, payload] = body.access_token.split(".");
     const claims = JSON.parse(
       Buffer.from(payload ?? "", "base64url").toString(),
-    ) as { azp: string };
+    ) as { azp: string; aud: string | string[] };
     expect(claims.azp).toBe(SDK_CLIENT_ID);
+    expect(Array.isArray(claims.aud) ? claims.aud : [claims.aud]).toContain(
+      RELAY_URL,
+    );
+    const [app] = await db
+      .select({ id: applications.id })
+      .from(applications)
+      .where(eq(applications.slug, "gpu-app"))
+      .limit(1);
+    const [client] = await db
+      .select({ metadata: oauthClient.metadata })
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, SDK_CLIENT_ID))
+      .limit(1);
+    expect(client?.metadata).toMatchObject({ applicationId: app?.id });
   });
 
   it("allows the SDK application to request the relay audience", async () => {

@@ -216,7 +216,11 @@ describe("gateway accessible-resources", () => {
       .values({ resourceId: resource!.id, gatewayObjectId: object!.id });
 
     const expectedFacts = {
-      pricing: { free: false, inputPerToken: 0.00000125, outputPerToken: 0.00001 },
+      pricing: {
+        free: false,
+        inputPerToken: 0.00000125,
+        outputPerToken: 0.00001,
+      },
       supports: {
         functionCalling: true,
         vision: true,
@@ -239,10 +243,10 @@ describe("gateway accessible-resources", () => {
       resources: Array<Record<string, unknown> & { resourceUri: string }>;
     };
     expect(
-      userBody.resources.find((r) => r.resourceUri === "llm://catalogue/openai/gpt-5.6-sol")
-        ?.gateway,
+      userBody.resources.find(
+        (r) => r.resourceUri === "llm://catalogue/openai/gpt-5.6-sol",
+      )?.gateway,
     ).toEqual(expectedFacts);
-
   });
 
   it("rejects a forwarded token that is not a first-party access token", async () => {

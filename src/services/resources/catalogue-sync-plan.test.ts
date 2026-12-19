@@ -68,6 +68,16 @@ describe("planCatalogueSync", () => {
     expect(plan.map((a) => a.kind)).toEqual(["declare", "invalid"]);
   });
 
+  it("rejects model names that canonicalise to the same locator", () => {
+    const plan = planCatalogueSync(
+      "catalogue",
+      ["FRONTIER Router", "FRONTIER_Router"],
+      new Set(),
+    );
+    expect(plan.map((a) => a.kind)).toEqual(["declare", "invalid"]);
+    expect(plan[1]).toMatchObject({ reason: "duplicate model locator" });
+  });
+
   it("marks a name that cannot form a locator as invalid", () => {
     const plan = planCatalogueSync(
       "catalogue",

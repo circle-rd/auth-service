@@ -77,6 +77,7 @@ async function confirmRemove(): Promise<void> {
     await deleteSavedCard();
     toast.success(t('wallet.card.removed'));
     showRemoveConfirm.value = false;
+    if (state.value) state.value = { ...state.value, card: null };
     await load();
   } catch (err) {
     toast.error(err instanceof Error ? err.message : t('wallet.card.removeError'));

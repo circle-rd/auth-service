@@ -13,6 +13,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 for name, value in {
     "JWT_PUBLIC_KEY_URL": "https://auth.test/api/auth/jwks",
@@ -269,7 +270,10 @@ class ResolverCall(unittest.IsolatedAsyncioTestCase):
             await client.aclose()
         self.assertEqual(decision.target, "gpt-x")
         self.assertEqual(seen["url"], "https://raiversed.test/webhooks/routing/resolve")
-        self.assertTrue(seen["signature"].startswith("t=1700000000,v1="))
+        self.assertEqual(
+            seen["signature"],
+            autoroute.signature_header(seen["body"], autoroute.AUTOROUTE_SECRET, 1700000000),
+        )
 
     async def test_any_resolver_failure_is_fail_closed(self) -> None:
         for status, payload in [
@@ -351,6 +355,21 @@ class Rewrite(unittest.IsolatedAsyncioTestCase):
             await client.aclose()
         self.assertEqual(request._json["model"], "gpt-x")
 
+    async def test_an_entitled_model_with_a_router_prefix_is_untouched(self) -> None:
+        request = chat_request(model="raiversed/efficient")
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            raise AssertionError("entitled models must not call the resolver")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            await autoroute.maybe_rewrite(
+                request, entitlements(models=("raiversed/efficient",)), client=client
+            )
+        finally:
+            await client.aclose()
+        self.assertEqual(request._json["model"], "raiversed/efficient")
+
     async def test_a_target_outside_the_entitled_list_is_refused(self) -> None:
         request = chat_request(model="raiversed/efficient")
 
@@ -382,6 +401,16 @@ class Rewrite(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.code, "503")
         self.assertEqual(raised.exception.openai_code, autoroute.RTR_UNAVAILABLE)
         self.assertEqual(request._json["model"], "raiversed/efficient")
+
+    async def test_a_malformed_body_warning_names_the_exception_type(self) -> None:
+        request = chat_request(model="raiversed/efficient")
+        with mock.patch.object(autoroute, "extract_turns", side_effect=ValueError("secret request body")):
+            with self.assertLogs(autoroute.logger, level="WARNING") as logs:
+                with self.assertRaises(ProxyException):
+                    await autoroute.maybe_rewrite(request, entitlements(models=("gpt-x",)))
+        output = "\n".join(logs.output)
+        self.assertIn("ValueError", output)
+        self.assertNotIn("secret request body", output)
 
 
 if __name__ == "__main__":

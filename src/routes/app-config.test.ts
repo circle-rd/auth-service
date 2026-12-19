@@ -7,7 +7,11 @@ vi.mock("../db/index.js", () => {
   const chain: Record<string, unknown> = {};
   chain.select = () => chain;
   chain.from = () => chain;
-  chain.where = () => chain;
+  chain.leftJoin = () => chain;
+  chain.where = () =>
+    Object.assign(Promise.resolve([]), {
+      limit: () => Promise.resolve([]),
+    });
   chain.limit = () => Promise.resolve([]);
   return { db: { select: () => chain } };
 });

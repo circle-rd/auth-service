@@ -63,7 +63,10 @@ export async function ensureRouterResources(): Promise<void> {
       row = { id: created.id, status: created.status };
       logger.info({ resource: uri }, "[res] router resource declared");
     }
-    if (row.status !== "validated") {
+    if (
+      row.status === "pending_validation" ||
+      row.status === "validation_failed"
+    ) {
       await markResourceValidated(row.id);
     }
     const [grant] = await db

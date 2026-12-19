@@ -24,13 +24,13 @@ export function planCatalogueSync(
   models: readonly string[],
   existingUris: ReadonlySet<string>,
 ): CatalogueSyncAction[] {
-  const seen = new Set<string>();
+  const seenLocators = new Set<string>();
   return models.map((model): CatalogueSyncAction => {
-    if (seen.has(model)) {
-      return { kind: "invalid", model, reason: "duplicate model name" };
-    }
-    seen.add(model);
     const locator = catalogueLocatorOf(ownerSlug, model);
+    if (seenLocators.has(locator)) {
+      return { kind: "invalid", model, reason: "duplicate model locator" };
+    }
+    seenLocators.add(locator);
     let uri: string;
     try {
       uri = buildResourceUri("llm", locator);

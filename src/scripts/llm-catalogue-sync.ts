@@ -1,24 +1,13 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { gatewayConfigSchema } from "./litellm-config-lib.js";
+import { parseScriptArgs } from "./script-args.js";
 import { syncCatalogueResources } from "../services/resources/catalogue-sync.js";
-
-const args = process.argv.slice(2);
-const APPLY = args.includes("--apply");
-const LISTED = args.includes("--listed");
-const SHARES = args.flatMap((arg, index) =>
-  arg === "--share" && args[index + 1] !== undefined
-    ? [args[index + 1] as string]
-    : [],
-);
-const IN_PATH = args.find(
-  (arg, index) => !arg.startsWith("--") && args[index - 1] !== "--share",
-);
 
 const USAGE = `Usage: pnpm llm:catalogue <gateway-config.json> [--share <slug>]... [--apply] [--listed]
 
   Declares each gateway model as a catalogue resource, validates it against the
-  gateway inventory and shares it (everyone + each --share application, default raiversed).
+  gateway inventory and shares it with each --share application (default raiversed).
   Dry-run by default; --apply writes. --listed also marks the resources listed.
 `;
 
@@ -28,18 +17,25 @@ const USAGE = `Usage: pnpm llm:catalogue <gateway-config.json> [--share <slug>].
  * after a revocation.
  */
 async function main(): Promise<void> {
-  if (IN_PATH === undefined) {
+  const args = parseScriptArgs(process.argv.slice(2), {
+    flags: ["apply", "listed"],
+    valued: ["share"],
+    maxPositionals: 1,
+  });
+  const inPath = args.positionals[0];
+  if (inPath === undefined) {
     process.stdout.write(USAGE);
     process.exit(2);
   }
+  const shares = args.values.get("share") ?? [];
   const config = gatewayConfigSchema.parse(
-    JSON.parse(readFileSync(IN_PATH, "utf8")),
+    JSON.parse(readFileSync(inPath, "utf8")),
   );
   const models = config.models.map((model) => model.model_name);
   const report = await syncCatalogueResources(models, {
-    apply: APPLY,
-    listed: LISTED,
-    shares: SHARES.length > 0 ? SHARES : ["raiversed"],
+    apply: args.flags.has("apply"),
+    listed: args.flags.has("listed"),
+    shares: shares.length > 0 ? shares : ["raiversed"],
   });
   const verb = report.applied ? "applied" : "dry-run (no write)";
   process.stdout.write(

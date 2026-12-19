@@ -1009,11 +1009,11 @@ export default {
       title: 'Clear my information',
       description: 'Erase the personal information you entered. Your account, sign-in and access stay unchanged.',
       consequences: {
-        details: 'Contact, address and company details (first and last name, username, phone, company, position, address, postal code, city, region, country).',
+        details: 'Contact, address and company details (first and last name, phone, company, position, address, postal code, city, region, country).',
         oidc: 'OIDC profile claims (middle name, profile URL, website, gender, birthdate, timezone, locale).',
         avatar: 'Your profile picture.',
       },
-      keepNote: 'Your display name and email address are kept. This cannot be undone.',
+      keepNote: 'Your display name, username and email address are kept. This cannot be undone.',
       open: 'Clear my information',
       modalTitle: 'Clear your information?',
       confirmBody: 'The fields above are emptied. Your account and your access to applications are not affected.',

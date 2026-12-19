@@ -1009,11 +1009,11 @@ export default {
       title: 'Effacer mes informations',
       description: 'Effacez les informations personnelles que vous avez saisies. Votre compte, votre connexion et vos accès restent inchangés.',
       consequences: {
-        details: 'Coordonnées, adresse et informations d\'entreprise (prénom, nom, nom d\'utilisateur, téléphone, entreprise, poste, adresse, code postal, ville, région, pays).',
+        details: 'Coordonnées, adresse et informations d\'entreprise (prénom, nom, téléphone, entreprise, poste, adresse, code postal, ville, région, pays).',
         oidc: 'Claims du profil OIDC (deuxième prénom, URL du profil, site web, genre, date de naissance, fuseau horaire, locale).',
         avatar: 'Votre photo de profil.',
       },
-      keepNote: 'Votre nom d\'affichage et votre adresse e-mail sont conservés. Cette action est irréversible.',
+      keepNote: 'Votre nom d\'affichage, votre nom d\'utilisateur et votre adresse e-mail sont conservés. Cette action est irréversible.',
       open: 'Effacer mes informations',
       modalTitle: 'Effacer vos informations ?',
       confirmBody: 'Les champs ci-dessus seront vidés. Votre compte et vos accès aux applications ne sont pas affectés.',

@@ -6,6 +6,7 @@ boot rather than run with a half-configured hook.
 
 from __future__ import annotations
 
+import math
 import os
 
 
@@ -24,4 +25,6 @@ def env_float(name: str, default: float) -> float:
         parsed = float(value)
     except ValueError:
         raise RuntimeError(f"{name} must be a number") from None
+    if not math.isfinite(parsed):
+        raise RuntimeError(f"{name} must be a finite number")
     return parsed

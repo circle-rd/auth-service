@@ -16,8 +16,9 @@ In scope — code we own and can change:
   entitlements, resource sharing.
 - `src/db/schema.ts` — data model, ownership/tenant columns and relations
   used to scope access.
-- `src/config.ts`, `src/errors.ts`, `src/server.ts`, `src/bootstrap.ts` —
-  configuration handling, error serialization, startup invariants.
+- `src/auth.ts`, `src/config.ts`, `src/errors.ts`, `src/server.ts`,
+  `src/bootstrap.ts` — BetterAuth configuration (OAuth, session, trusted
+  origins), configuration handling, error serialization, startup invariants.
 - `litellm/*.py`, `litellm/*.yaml` — our LiteLLM gateway hooks and config
   (custom auth, wallet, entitlements, autoroute, resource discovery/usage).
 - `frontend/**` — the Vue 3 SPA (auth flows, token handling, XSS sinks).

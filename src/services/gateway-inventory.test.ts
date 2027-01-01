@@ -75,9 +75,48 @@ describe("listGatewayEntitlements router models", () => {
     expect(entitlements.models).toEqual(["gpt-x"]);
   });
 
+  it("does not offer routers when the only free model is an embedding", async () => {
+    selectLinks.mockResolvedValue([
+      modelLink({
+        mode: "embedding",
+        pricing: {
+          free: true,
+          inputPerToken: 0,
+          outputPerToken: 0,
+          source: "litellm",
+          stale: false,
+        },
+      }),
+    ]);
+
+    const entitlements = await listGatewayEntitlements("user-1", CALLER);
+
+    expect(entitlements.models).toEqual(["gpt-x"]);
+  });
+
+  it("does not offer routers when the only free model is completion-only", async () => {
+    selectLinks.mockResolvedValue([
+      modelLink({
+        mode: "completion",
+        pricing: {
+          free: true,
+          inputPerToken: 0,
+          outputPerToken: 0,
+          source: "litellm",
+          stale: false,
+        },
+      }),
+    ]);
+
+    const entitlements = await listGatewayEntitlements("user-1", CALLER);
+
+    expect(entitlements.models).toEqual(["gpt-x"]);
+  });
+
   it("offers routers when a reachable model is currently free", async () => {
     selectLinks.mockResolvedValue([
       modelLink({
+        mode: "chat",
         pricing: {
           free: true,
           inputPerToken: 0,
@@ -100,6 +139,7 @@ describe("listGatewayEntitlements router models", () => {
   it("offers routers when a reachable model is unpriced", async () => {
     selectLinks.mockResolvedValue([
       modelLink({
+        mode: "chat",
         pricing: {
           free: true,
           inputPerToken: 0,

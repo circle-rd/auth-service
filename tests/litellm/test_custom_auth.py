@@ -114,6 +114,10 @@ class ClientRoutePolicy(unittest.TestCase):
             ("POST", "/config/update"),
             ("POST", "/cache/flush"),
             ("POST", "/v1/a2a/discover"),
+            ("GET", "/model_group/info"),
+            ("GET", "/model_group/info?model_group=gpt-x"),
+            ("GET", "/v1/model/info"),
+            ("GET", "/model/info"),
         ]:
             with self.subTest(method=method, path=path):
                 self.assertFalse(self.allowed(method, path))

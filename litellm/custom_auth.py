@@ -47,10 +47,12 @@ from entitlements import (
     EntitlementsUnavailable,
     resolver,
 )
+from model_metadata import install_model_metadata_hook
 
 # auth-service sets no team budget; post-custom-auth checks keep model and
 # fallback enforcement consistent with the native auth path.
 litellm.enable_post_custom_auth_checks = True
+install_model_metadata_hook()
 
 
 JWKS_URL = required_env("JWT_PUBLIC_KEY_URL")

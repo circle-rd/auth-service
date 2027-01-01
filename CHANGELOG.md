@@ -8,6 +8,23 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- **Team sharing of accessible models.** A user who can reach a validated LLM
+  model may add it to a team they belong to through the existing
+  `POST /api/user/resources/:resourceId/grants` route; the new grant is
+  organization-scoped and read-only, while owner and administrator granting
+  rules stay unchanged. Team members then see the model alongside the models
+  shared by local relay servers.
+- **Gateway model metadata.** `GET /v1/models` now enriches each entitled
+  model with LiteLLM's public capabilities and reasoning metadata (`mode`,
+  token limits, function calling, vision, reasoning support, declared and
+  default reasoning efforts, supported OpenAI parameters, embedding dimension)
+  for both OIDC access tokens and personal `cgk_...` keys. Values come from the
+  configured model metadata, routers report at least `mode: "chat"`, and no
+  price, deployment parameter, `api_base`, credential name or internal id is
+  exposed. `/model_group/info` and `/v1/model/info` stay administration-only.
+  A router is offered only when the pool has a reachable free chat-compatible
+  model, and a resolver `RTR_002` answer is now an explicit `422` instead of a
+  `503`.
 - **Danger zone profile tab.** The profile page gains a top-level `Danger zone`
   tab after `Account`: the account deletion card moved there, alongside a new
   "Clear my information" action that empties every manually entered profile

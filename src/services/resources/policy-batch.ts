@@ -209,7 +209,17 @@ export async function evaluateResourceAccessBatch(
               : "write",
           accountActive: async () => context.accountActive,
           activeMember: async () =>
-            context.memberships.has(caller?.id ?? resource.applicationId),
+            context.memberships.has(caller?.id ?? resource.applicationId) ||
+            (!caller &&
+              !(
+                resource.ownerType === "user" && resource.ownerId === subjectId
+              ) &&
+              resourceGrantRows.some(
+                (grant) =>
+                  grant.subjectType === "organization" &&
+                  grant.subjectId !== null &&
+                  context.organizationIds.has(grant.subjectId),
+              )),
           isOwner: () =>
             resource.ownerType === "user" && resource.ownerId === subjectId,
           grants: async () =>

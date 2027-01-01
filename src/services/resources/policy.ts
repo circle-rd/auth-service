@@ -187,6 +187,11 @@ export async function evaluateResourceAccess(
   const scope = facts.scope ?? GLOBAL_SCOPE;
   const now = facts.now ?? new Date();
   const caller = scope.kind === "application" ? scope.caller : null;
+  let subjectGrants: Promise<ResourceGrantRow[]> | undefined;
+  const grants = () =>
+    (subjectGrants ??= resolveGrantsForSubject(subjectId, resource.id, now, {
+      includePlans: !caller || caller.id === resource.applicationId,
+    }));
   return decide(
     resource,
     {
@@ -202,14 +207,25 @@ export async function evaluateResourceAccess(
         );
       },
       accountActive: () => isAccountActive(subjectId, now),
-      activeMember: () =>
-        isActiveMember(subjectId, caller?.id ?? resource.applicationId),
+      activeMember: async () => {
+        if (caller) return isActiveMember(subjectId, caller.id);
+        if (await isActiveMember(subjectId, resource.applicationId))
+          return true;
+        // A personal owner keeps the membership requirement: the fallback must
+        // never turn an owner without application membership into write access.
+        if (resource.ownerType === "user" && resource.ownerId === subjectId) {
+          return false;
+        }
+        // An explicit organization grant admits team members even when the
+        // resource belongs to a hidden application they are not enrolled in.
+        return (await grants()).some(
+          (grant) =>
+            grant.subjectType === "organization" && grant.subjectId !== null,
+        );
+      },
       isOwner: () =>
         resource.ownerType === "user" && resource.ownerId === subjectId,
-      grants: () =>
-        resolveGrantsForSubject(subjectId, resource.id, now, {
-          includePlans: !caller || caller.id === resource.applicationId,
-        }),
+      grants,
     },
     facts.permission ?? "read",
   );

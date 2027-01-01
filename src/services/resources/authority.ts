@@ -7,7 +7,11 @@ import {
   userAppRoles,
   userApplications,
 } from "../../db/schema.js";
-import { member, user as userTable } from "../../db/auth-schema.js";
+import {
+  member,
+  organization,
+  user as userTable,
+} from "../../db/auth-schema.js";
 import { ERR } from "../../errors.js";
 import type { ResourceOwnerType, ResourceSubjectType } from "./types.js";
 import { ADMIN_ROLES, hasAnyRole } from "../roles.js";
@@ -314,6 +318,25 @@ export async function isOrganizationMember(
     .from(member)
     .where(
       and(eq(member.userId, userId), eq(member.organizationId, organizationId)),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+export async function isTeamOrganizationMember(
+  userId: string,
+  organizationId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: member.id })
+    .from(member)
+    .innerJoin(organization, eq(member.organizationId, organization.id))
+    .where(
+      and(
+        eq(member.userId, userId),
+        eq(member.organizationId, organizationId),
+        eq(organization.team, true),
+      ),
     )
     .limit(1);
   return row !== undefined;

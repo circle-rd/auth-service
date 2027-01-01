@@ -113,7 +113,10 @@ Full documentation: **https://docs.circle-cyber.com/auth-service**
   `/api/user/apps/:appId/model-candidates/{managed,native}`. At creation, a
   resource can be shared with every member, a plan, an organization the creator
   belongs to, or one active member (`audience` on `POST /api/user/resources`);
-  a grant to oneself is refused, since the owner already has access.
+  a grant to oneself is refused, since the owner already has access. A user who
+  can reach a validated LLM model may also add it, read-only, to a team they
+  belong to, so provider models from the catalogue can be combined with models
+  shared by local relay servers.
 
 **Platform**
 

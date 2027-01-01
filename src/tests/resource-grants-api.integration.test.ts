@@ -7,12 +7,13 @@ import {
   it,
   vi,
 } from "vitest";
+import { and, eq } from "drizzle-orm";
 import { auth } from "../auth.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { applications, appDelegations, userApplications } from "../db/schema.js";
-import { resources } from "../db/resource-schema.js";
-import { user as userTable } from "../db/auth-schema.js";
+import { resourceGrants, resources } from "../db/resource-schema.js";
+import { member, organization, user as userTable } from "../db/auth-schema.js";
 import {
   enableSchemeForApplication,
   syncBuiltinSchemes,
@@ -153,6 +154,219 @@ describe("resource grant administration over HTTP", () => {
     asUser("resource-manager");
     // Grant administration is concealed from resource managers as a 404.
     expect(await getGrants(sharedResourceId)).toBe(404);
+  });
+
+  it("lets a recipient add an accessible model to a team", async () => {
+    const now = new Date();
+    await db.insert(organization).values({
+      id: "team-1",
+      name: "Team 1",
+      slug: "team-1",
+      team: true,
+      createdAt: now,
+    });
+    await db.insert(member).values({
+      id: "member-1",
+      organizationId: "team-1",
+      userId: "owner",
+      role: "member",
+      createdAt: now,
+    });
+    await db.insert(resourceGrants).values({
+      resourceId: sharedResourceId,
+      subjectType: "everyone",
+      subjectId: null,
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+    const res = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "team-1",
+        permission: "read",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().grant).toMatchObject({
+      resourceId: sharedResourceId,
+      subjectType: "organization",
+      subjectId: "team-1",
+      permission: "read",
+    });
+  });
+
+  it("lets a team member see a shared model without the resource application membership", async () => {
+    await seedUser("teammate");
+    const now = new Date();
+    await db.insert(organization).values({
+      id: "team-2",
+      name: "Team 2",
+      slug: "team-2",
+      team: true,
+      createdAt: now,
+    });
+    await db.insert(member).values([
+      {
+        id: "member-owner",
+        organizationId: "team-2",
+        userId: "owner",
+        role: "member",
+        createdAt: now,
+      },
+      {
+        id: "member-teammate",
+        organizationId: "team-2",
+        userId: "teammate",
+        role: "member",
+        createdAt: now,
+      },
+    ]);
+    await db.insert(resourceGrants).values({
+      resourceId: sharedResourceId,
+      subjectType: "user",
+      subjectId: "owner",
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+    const share = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "team-2",
+        permission: "read",
+      },
+    });
+    expect(share.statusCode).toBe(201);
+
+    asUser("teammate");
+    const listing = await handle.app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?scheme=llm",
+    });
+    expect(listing.statusCode).toBe(200);
+    const body = listing.json() as {
+      resources: Array<{ resourceId: string; grantSubjectType?: string }>;
+    };
+    expect(body.resources).toContainEqual(
+      expect.objectContaining({
+        resourceId: sharedResourceId,
+        grantSubjectType: "organization",
+      }),
+    );
+  });
+
+  it("does not let a team grant bypass an owner's application membership", async () => {
+    const now = new Date();
+    await db
+      .update(userApplications)
+      .set({ isActive: false })
+      .where(
+        and(
+          eq(userApplications.userId, "owner"),
+          eq(userApplications.applicationId, appId),
+        ),
+      );
+    await db.insert(organization).values({
+      id: "team-3",
+      name: "Team 3",
+      slug: "team-3",
+      team: true,
+      createdAt: now,
+    });
+    await db.insert(member).values({
+      id: "member-owner-3",
+      organizationId: "team-3",
+      userId: "owner",
+      role: "member",
+      createdAt: now,
+    });
+    await db.insert(resourceGrants).values({
+      resourceId,
+      subjectType: "organization",
+      subjectId: "team-3",
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+    const listing = await handle.app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?scheme=llm",
+    });
+    expect(listing.statusCode).toBe(200);
+    const body = listing.json() as {
+      resources: Array<{ resourceId: string }>;
+    };
+    expect(body.resources.map((resource) => resource.resourceId)).not.toContain(
+      resourceId,
+    );
+  });
+
+  it("keeps accessible team shares read-only and team-only", async () => {
+    const now = new Date();
+    await db.insert(organization).values([
+      {
+        id: "company-1",
+        name: "Company 1",
+        slug: "company-1",
+        team: false,
+        createdAt: now,
+      },
+    ]);
+    await db.insert(member).values([
+      {
+        id: "member-company",
+        organizationId: "company-1",
+        userId: "owner",
+        role: "member",
+        createdAt: now,
+      },
+    ]);
+    await db.insert(resourceGrants).values({
+      resourceId: sharedResourceId,
+      subjectType: "everyone",
+      subjectId: null,
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+
+    const write = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "company-1",
+        permission: "write",
+      },
+    });
+    expect(write.statusCode).toBe(404);
+
+    const company = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "company-1",
+        permission: "read",
+      },
+    });
+    expect(company.statusCode).toBe(404);
+
+    const outsider = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "team-missing",
+        permission: "read",
+      },
+    });
+    expect(outsider.statusCode).toBe(404);
   });
 
   it("returns the deployment's enabled schemes with the catalogue", async () => {

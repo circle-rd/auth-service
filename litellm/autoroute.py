@@ -3,9 +3,10 @@
 The resolver is an external service. This hook only knows prefixes, a URL and a
 shared secret: it normalises the request into human turns, passes the entitled
 ids with their gateway facts, and rewrites the model to the target the resolver
-picked. A resolver failure refuses the router name with 503 (RTR_003); explicit
-and entitled concrete model names are untouched. The hook is disabled unless
-AUTOROUTE_URL is set.
+picked. A resolver failure refuses the router name with 503 (RTR_003), and a
+resolver answer that no entitled model matches becomes an explicit 422
+(RTR_002); explicit and entitled concrete model names are untouched. The hook
+is disabled unless AUTOROUTE_URL is set.
 
 The rewrite runs inside `custom_auth`, which LiteLLM calls before its own model
 allowlist and deployment selection (verified on 1.108.8, 1.108.9 and
@@ -36,6 +37,7 @@ from entitlements import Entitlements
 
 logger = logging.getLogger(__name__)
 
+RTR_NO_MODEL = "RTR_002"
 RTR_UNAVAILABLE = "RTR_003"
 RTR_NO_ASK = "RTR_004"
 MAX_TURN_TEXT = 100_000
@@ -211,6 +213,30 @@ def _unavailable() -> ProxyException:
     )
 
 
+def _no_matching_model() -> ProxyException:
+    return ProxyException(
+        message="No model in this router matches the request",
+        type="invalid_request_error",
+        param="model",
+        code=422,
+        openai_code=RTR_NO_MODEL,
+    )
+
+
+def _resolver_error_code(resp: httpx.Response) -> str | None:
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    error = data.get("error")
+    if not isinstance(error, Mapping):
+        return None
+    code = error.get("code")
+    return code if isinstance(code, str) else None
+
+
 @dataclass(frozen=True)
 class RouteDecision:
     target: str
@@ -237,6 +263,9 @@ async def resolve_router(
         logger.warning("[autoroute] resolver request failed: %s", type(err).__name__)
         raise _unavailable() from err
     if resp.status_code != 200:
+        if resp.status_code == 422 and _resolver_error_code(resp) == RTR_NO_MODEL:
+            logger.warning("[autoroute] resolver found no matching model")
+            raise _no_matching_model()
         logger.warning("[autoroute] resolver answered HTTP %d", resp.status_code)
         raise _unavailable()
     try:

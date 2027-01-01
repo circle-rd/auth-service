@@ -24,6 +24,7 @@ const {
   mockAssertCanManage,
   mockAssertCanManageGrants,
   mockCreateGrant,
+  mockCreateOrganizationGrant,
   mockGetGrant,
   mockListGrants,
   mockRevokeGrant,
@@ -78,6 +79,7 @@ const {
   mockAssertCanManage: vi.fn(),
   mockAssertCanManageGrants: vi.fn(),
   mockCreateGrant: vi.fn(),
+  mockCreateOrganizationGrant: vi.fn(),
   mockGetGrant: vi.fn(),
   mockListGrants: vi.fn(),
   mockRevokeGrant: vi.fn(),
@@ -154,6 +156,7 @@ vi.mock("../services/resources/authority.js", () => ({
 }));
 vi.mock("../services/resources/grants.js", () => ({
   createResourceGrant: mockCreateGrant,
+  createOrganizationResourceGrant: mockCreateOrganizationGrant,
   getGrantForResource: mockGetGrant,
   revokeResourceGrant: mockRevokeGrant,
   deleteResourceGrant: mockDeleteGrant,
@@ -283,6 +286,7 @@ beforeEach(() => {
     mockAssertCanManage,
     mockAssertCanManageGrants,
     mockCreateGrant,
+    mockCreateOrganizationGrant,
     mockGetGrant,
     mockListGrants,
     mockRevokeGrant,
@@ -895,6 +899,52 @@ describe("user resource routes", () => {
         actorUserId: "user-1",
       }),
     );
+  });
+
+  it("routes an organization grant through the team-share service", async () => {
+    mockGetResource.mockResolvedValue({
+      ...resource,
+      ownerType: "application",
+      ownerId: "provider-app",
+      applicationSlug: "catalogue",
+      applicationId: "provider-app",
+    });
+    bearerClient.current = "raiversed";
+    mockLoadSharingApp.mockResolvedValue({
+      id: "raiversed-app",
+      slug: "raiversed",
+      allowedResources: [],
+    });
+    mockCreateOrganizationGrant.mockResolvedValue({
+      id: GRANT,
+      resourceId: RESOURCE,
+      subjectType: "organization",
+      subjectId: "org-1",
+      revokedAt: null,
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/user/resources/${RESOURCE}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "org-1",
+        permission: "read",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(mockCreateOrganizationGrant).toHaveBeenCalledWith({
+      resourceId: RESOURCE,
+      organizationId: "org-1",
+      actorUserId: "user-1",
+      caller: expect.objectContaining({
+        id: "raiversed-app",
+        slug: "raiversed",
+      }),
+      inCallerScope: false,
+      permission: "read",
+      expiresAt: null,
+    });
+    expect(mockCreateGrant).not.toHaveBeenCalled();
   });
 
   it("resolves a personal resource user grant by any account e-mail", async () => {

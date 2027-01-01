@@ -8,8 +8,19 @@ import {
 } from "../../db/resource-schema.js";
 import { ERR } from "../../errors.js";
 import type { DbExecutor } from "../credential-user.js";
-import { assertCanGrantToSubject, assertCanManageGrants } from "./authority.js";
+import {
+  assertCanGrantToSubject,
+  assertCanManageGrants,
+  canGrantToSubject,
+  isTeamOrganizationMember,
+} from "./authority.js";
+import {
+  applicationScope,
+  GLOBAL_SCOPE,
+  type CallerApplication,
+} from "./application-scope.js";
 import { getResource, type ResourceView } from "./registry.js";
+import { evaluateResourceAccess } from "./policy.js";
 import { announceResourceChanged } from "./realtime.js";
 import { assertPermissionSupported } from "./schemes.js";
 import { isSchemeEnabledForApplication } from "./scheme-service.js";
@@ -140,6 +151,84 @@ export async function createResourceGrant(
   );
   await announceResourceChanged(resource, [
     { subjectType: grant.subjectType, subjectId: grant.subjectId },
+  ]);
+  return grant;
+}
+
+export interface CreateOrganizationGrantInput {
+  resourceId: string;
+  organizationId: string;
+  actorUserId: string;
+  caller?: CallerApplication;
+  inCallerScope: boolean;
+  permission?: ResourcePermission;
+  expiresAt?: Date | null;
+}
+
+/**
+ * Adds a resource to a team. The owner (or an administrator/delegate in the
+ * caller scope) keeps the existing grant authority. Any user who currently
+ * reaches a validated LLM model may also add that model to a team they belong
+ * to, with read access only: this is how provider models from the catalogue
+ * are combined with local models shared with a team. The grant is a normal
+ * organization grant, so access stays enforced by the standard policy and the
+ * resource owner can revoke it.
+ */
+export async function createOrganizationResourceGrant(
+  input: CreateOrganizationGrantInput,
+): Promise<ResourceGrantRow> {
+  const resource = await getResource(input.resourceId);
+  const ownerPath =
+    input.inCallerScope &&
+    (await canGrantToSubject(
+      input.actorUserId,
+      resource,
+      "organization",
+      input.organizationId,
+    ));
+  if (ownerPath) {
+    return createResourceGrant({
+      resourceId: input.resourceId,
+      subjectType: "organization",
+      subjectId: input.organizationId,
+      actorUserId: input.actorUserId,
+      permission: input.permission,
+      expiresAt: input.expiresAt ?? null,
+    });
+  }
+  if (
+    resource.ownerType === "user" &&
+    resource.ownerId === input.actorUserId &&
+    !input.inCallerScope
+  ) {
+    throw ERR.RES_002();
+  }
+  if (resource.scheme !== "llm") throw ERR.RES_004();
+  if (input.permission !== undefined && input.permission !== "read") {
+    throw ERR.RES_004();
+  }
+  const decision = await evaluateResourceAccess({
+    resource,
+    subjectId: input.actorUserId,
+    scope: input.caller ? applicationScope(input.caller) : GLOBAL_SCOPE,
+    permission: "read",
+  });
+  if (decision.decision !== "allow") throw ERR.RES_004();
+  if (
+    !(await isTeamOrganizationMember(input.actorUserId, input.organizationId))
+  ) {
+    throw ERR.RES_004();
+  }
+  const grant = await insertResourceGrant({
+    resourceId: input.resourceId,
+    subjectType: "organization",
+    subjectId: input.organizationId,
+    createdBy: input.actorUserId,
+    permission: "read",
+    expiresAt: input.expiresAt ?? null,
+  });
+  await announceResourceChanged(resource, [
+    { subjectType: "organization", subjectId: input.organizationId },
   ]);
   return grant;
 }

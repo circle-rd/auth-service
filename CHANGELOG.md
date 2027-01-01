@@ -8,6 +8,12 @@ All notable changes to auth-service are documented in this file. The format foll
 
 ### Added
 
+- **Team sharing of accessible models.** A user who can reach a validated LLM
+  model may add it to a team they belong to through the existing
+  `POST /api/user/resources/:resourceId/grants` route; the new grant is
+  organization-scoped and read-only, while owner and administrator granting
+  rules stay unchanged. Team members then see the model alongside the models
+  shared by local relay servers.
 - **Gateway model metadata.** `GET /v1/models` now enriches each entitled
   model with LiteLLM's public capabilities and reasoning metadata (`mode`,
   token limits, function calling, vision, reasoning support, declared and

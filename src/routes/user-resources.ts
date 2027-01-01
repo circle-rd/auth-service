@@ -36,6 +36,7 @@ import {
   listGrantsForResources,
 } from "../services/resources/grant-views.js";
 import {
+  createOrganizationResourceGrant,
   createResourceGrant,
   deleteResourceGrant,
   getGrantForResource,
@@ -656,6 +657,24 @@ export async function userResourceRoutes(
     const { userId } = caller;
     const { resourceId } = resourceParamsSchema.parse(req.params);
     const body = grantCreateSchema.parse(req.body);
+    if (body.subjectType === "organization" && body.subjectId) {
+      const resource = await getResource(resourceId);
+      const inCallerScope =
+        !caller.application ||
+        isOwnCatalogueResource(caller, resource) ||
+        resource.applicationId === caller.application.id;
+      const grant = await createOrganizationResourceGrant({
+        resourceId,
+        organizationId: body.subjectId,
+        actorUserId: userId,
+        caller: caller.application ?? undefined,
+        inCallerScope,
+        permission: body.permission,
+        expiresAt: body.expiresAt ?? null,
+      });
+      await reply.status(201).send({ grant });
+      return;
+    }
     const resource = await getOwnResourceInScope(caller, resourceId);
     const ownPersonalResource =
       resource.ownerType === "user" && resource.ownerId === userId;

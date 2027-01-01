@@ -275,9 +275,30 @@ class ResolverCall(unittest.IsolatedAsyncioTestCase):
             autoroute.signature_header(seen["body"], autoroute.AUTOROUTE_SECRET, 1700000000),
         )
 
+    async def test_no_matching_model_is_an_explicit_invalid_request(self) -> None:
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    422, json={"error": {"code": "RTR_002"}}
+                )
+            )
+        )
+        try:
+            with self.assertRaises(ProxyException) as raised:
+                await autoroute.resolve_router(
+                    {"router": "raiversed/free"},
+                    client=client,
+                )
+        finally:
+            await client.aclose()
+        self.assertEqual(raised.exception.code, "422")
+        self.assertEqual(raised.exception.openai_code, autoroute.RTR_NO_MODEL)
+        self.assertEqual(raised.exception.param, "model")
+        self.assertEqual(raised.exception.type, "invalid_request_error")
+
     async def test_any_resolver_failure_is_fail_closed(self) -> None:
         for status, payload in [
-            (422, {"error": {"code": "RTR_002"}}),
+            (422, {"error": {"code": "RTR_999"}}),
             (503, {"error": {"code": "RTR_003"}}),
             (500, {"error": "boom"}),
         ]:

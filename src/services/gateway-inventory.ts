@@ -23,6 +23,12 @@ import {
 import type { ResourceView } from "./resources/registry.js";
 
 const LITELLM_SCHEMES = new Set(["llm", "agent", "mcp"]);
+const CHAT_COMPATIBLE_MODES = new Set([
+  "chat",
+  "completion",
+  "text",
+  "responses",
+]);
 
 export interface GatewayEntitlementResource {
   resourceId: string;
@@ -225,13 +231,17 @@ export async function listGatewayEntitlements(
     if (facts !== null) gatewayFacts[model] = facts;
   }
 
-  // Configured gateway routers are offered as soon as one reachable model
-  // costs nothing (free or unpriced); they are listed through the same model
-  // list and never count as that free model. Stale pricing is unknown, not
-  // free. The routing hook rewrites them before the allowlist check.
+  // Configured gateway routers are offered only when one reachable
+  // chat-compatible model costs nothing (free or unpriced); they are listed
+  // through the same model list and never count as that free model. A known
+  // non-chat mode (embedding, image, audio…) cannot feed a chat router. Stale
+  // pricing is unknown, not free. The routing hook rewrites them before the
+  // allowlist check.
   const routerModels = config.resources.routerModels;
   const hasFreeOrUnpricedModel = [...models].some((model) => {
     const facts = gatewayFacts[model];
+    const mode = facts?.mode?.trim().toLowerCase() || null;
+    if (mode !== null && !CHAT_COMPATIBLE_MODES.has(mode)) return false;
     if (facts === undefined || facts.pricing === null) return true;
     if (!facts.pricing.free) return false;
     const stored = storedPricingOf(modelMetadata.get(model) ?? {});

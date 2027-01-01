@@ -211,6 +211,9 @@ export async function evaluateResourceAccessBatch(
           activeMember: async () =>
             context.memberships.has(caller?.id ?? resource.applicationId) ||
             (!caller &&
+              !(
+                resource.ownerType === "user" && resource.ownerId === subjectId
+              ) &&
               resourceGrantRows.some(
                 (grant) =>
                   grant.subjectType === "organization" &&

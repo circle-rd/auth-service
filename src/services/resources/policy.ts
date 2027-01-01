@@ -211,6 +211,11 @@ export async function evaluateResourceAccess(
         if (caller) return isActiveMember(subjectId, caller.id);
         if (await isActiveMember(subjectId, resource.applicationId))
           return true;
+        // A personal owner keeps the membership requirement: the fallback must
+        // never turn an owner without application membership into write access.
+        if (resource.ownerType === "user" && resource.ownerId === subjectId) {
+          return false;
+        }
         // An explicit organization grant admits team members even when the
         // resource belongs to a hidden application they are not enrolled in.
         return (await grants()).some(

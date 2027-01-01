@@ -7,6 +7,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { and, eq } from "drizzle-orm";
 import { auth } from "../auth.js";
 import { config } from "../config.js";
 import { db } from "../db/index.js";
@@ -256,6 +257,52 @@ describe("resource grant administration over HTTP", () => {
         resourceId: sharedResourceId,
         grantSubjectType: "organization",
       }),
+    );
+  });
+
+  it("does not let a team grant bypass an owner's application membership", async () => {
+    const now = new Date();
+    await db
+      .update(userApplications)
+      .set({ isActive: false })
+      .where(
+        and(
+          eq(userApplications.userId, "owner"),
+          eq(userApplications.applicationId, appId),
+        ),
+      );
+    await db.insert(organization).values({
+      id: "team-3",
+      name: "Team 3",
+      slug: "team-3",
+      team: true,
+      createdAt: now,
+    });
+    await db.insert(member).values({
+      id: "member-owner-3",
+      organizationId: "team-3",
+      userId: "owner",
+      role: "member",
+      createdAt: now,
+    });
+    await db.insert(resourceGrants).values({
+      resourceId,
+      subjectType: "organization",
+      subjectId: "team-3",
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+    const listing = await handle.app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?scheme=llm",
+    });
+    expect(listing.statusCode).toBe(200);
+    const body = listing.json() as {
+      resources: Array<{ resourceId: string }>;
+    };
+    expect(body.resources.map((resource) => resource.resourceId)).not.toContain(
+      resourceId,
     );
   });
 

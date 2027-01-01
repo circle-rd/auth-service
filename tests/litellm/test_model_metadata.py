@@ -113,6 +113,25 @@ class NormalizeModelEntry(unittest.TestCase):
         self.assertIsNone(entry["supported_reasoning_efforts"])
         self.assertIsNone(entry["default_reasoning_effort"])
 
+    def test_group_level_false_overrides_declared_levels(self) -> None:
+        entry = model_metadata.enrich_model_entry(
+            {"id": "group-false"},
+            group_info=SimpleNamespace(
+                mode="chat",
+                supports_reasoning=False,
+                supported_reasoning_efforts=("low", "high"),
+            ),
+            model_infos=(
+                {
+                    "reasoning_effort_levels": ["low", "high"],
+                    "default_reasoning_effort": "high",
+                },
+            ),
+        )
+        self.assertFalse(entry["supports_reasoning"])
+        self.assertIsNone(entry["supported_reasoning_efforts"])
+        self.assertIsNone(entry["default_reasoning_effort"])
+
     def test_embedding_model_exposes_its_dimension(self) -> None:
         entry = model_metadata.enrich_model_entry(
             {"id": "embed"},

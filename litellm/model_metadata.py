@@ -186,17 +186,19 @@ def enrich_model_entry(
         entry[name] = _capability(name, group_info, model_infos)
 
     efforts = _declared_efforts(group_info, model_infos)
-    group_reasoning = _boolean(_field(group_info, "supports_reasoning")) is True
+    group_reasoning = _boolean(_field(group_info, "supports_reasoning"))
     deployment_reasoning = any(
         _boolean(info.get("supports_reasoning")) is True for info in model_infos
     )
     explicit_false = any(
         _boolean(info.get("supports_reasoning")) is False
-        and not group_reasoning
+        and group_reasoning is not True
         and not deployment_reasoning
         for info in model_infos
     )
-    if group_reasoning or deployment_reasoning:
+    if group_reasoning is False:
+        supports_reasoning = False
+    elif group_reasoning is True or deployment_reasoning:
         supports_reasoning = True
     elif explicit_false:
         supports_reasoning = False

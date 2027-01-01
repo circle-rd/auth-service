@@ -23,12 +23,7 @@ import {
 import type { ResourceView } from "./resources/registry.js";
 
 const LITELLM_SCHEMES = new Set(["llm", "agent", "mcp"]);
-const CHAT_COMPATIBLE_MODES = new Set([
-  "chat",
-  "completion",
-  "text",
-  "responses",
-]);
+const CHAT_COMPATIBLE_MODES = new Set(["chat", "text", "responses"]);
 
 export interface GatewayEntitlementResource {
   resourceId: string;

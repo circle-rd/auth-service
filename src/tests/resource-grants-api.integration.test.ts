@@ -197,6 +197,68 @@ describe("resource grant administration over HTTP", () => {
     });
   });
 
+  it("lets a team member see a shared model without the resource application membership", async () => {
+    await seedUser("teammate");
+    const now = new Date();
+    await db.insert(organization).values({
+      id: "team-2",
+      name: "Team 2",
+      slug: "team-2",
+      team: true,
+      createdAt: now,
+    });
+    await db.insert(member).values([
+      {
+        id: "member-owner",
+        organizationId: "team-2",
+        userId: "owner",
+        role: "member",
+        createdAt: now,
+      },
+      {
+        id: "member-teammate",
+        organizationId: "team-2",
+        userId: "teammate",
+        role: "member",
+        createdAt: now,
+      },
+    ]);
+    await db.insert(resourceGrants).values({
+      resourceId: sharedResourceId,
+      subjectType: "user",
+      subjectId: "owner",
+      permission: "read",
+      createdBy: "owner",
+    });
+    asUser("owner");
+    const share = await handle.app.inject({
+      method: "POST",
+      url: `/api/user/resources/${sharedResourceId}/grants`,
+      payload: {
+        subjectType: "organization",
+        subjectId: "team-2",
+        permission: "read",
+      },
+    });
+    expect(share.statusCode).toBe(201);
+
+    asUser("teammate");
+    const listing = await handle.app.inject({
+      method: "GET",
+      url: "/api/user/accessible-resources?scheme=llm",
+    });
+    expect(listing.statusCode).toBe(200);
+    const body = listing.json() as {
+      resources: Array<{ resourceId: string; grantSubjectType?: string }>;
+    };
+    expect(body.resources).toContainEqual(
+      expect.objectContaining({
+        resourceId: sharedResourceId,
+        grantSubjectType: "organization",
+      }),
+    );
+  });
+
   it("keeps accessible team shares read-only and team-only", async () => {
     const now = new Date();
     await db.insert(organization).values([
